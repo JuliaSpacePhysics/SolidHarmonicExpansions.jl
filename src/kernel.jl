@@ -1,9 +1,10 @@
 # Evaluation at a point ξ = x / radius, returning V and ∇V in units of `scale` and `scale / radius`.
 #
-# Every kernel is Cartesian and division-free on the polar axis: the sinᵐθ factor of P̄ₙᵐ is
-# absorbed into ζᵐ, ζ = (x + iy) / r (Pines 1973), so P̄ₙᵐ sinᵐθ {cos, sin}(mφ) = Āₙᵐ(u) {Re, Im} ζᵐ
-# with the polynomial Āₙᵐ(u), u = z / r. The recurrence in n runs at fixed m and is fused
-# with the coefficient sums, so no basis is stored and the cost is O(N M) per point.
+# Both kernels are Cartesian and division-free on the polar axis: the sinᵐθ factor of P̄ₙᵐ is
+# absorbed into the order factor (Pines 1973), P̄ₙᵐ(cos θ) sinᵐθ-free part Āₙᵐ times
+# {Re, Im} ζᵐ, so the recurrence in n runs on polynomials. At fixed m it is fused with the
+# coefficient sums ("column sums"), so no basis is stored and the cost is O(N M) per point.
+# Each column is one serial recurrence, so columns are processed in pairs to overlap latency.
 
 # Precision of recurrence constants: that of the position and coefficients. Non-float
 # position types (e.g. dual numbers) take Float64 constants.
@@ -15,103 +16,164 @@ _constant_type(T, C, S) = promote_type(_constant_type(T), float(eltype(C)), floa
     (; normalization, C, S, degree, order) = e
     K = _constant_type(typeof(x), C, S)
     tab = _table(normalization, K, degree)
-    return _evaluate(e, normalization, tab, K, C, S, x, y, z, degree, order)
+    return _evaluate(_geometry(e, x, y, z), normalization, tab, K, C, S, degree, order)
 end
 
-# Irregular: with w = 1/r, Bₙ = wⁿ⁺¹ Āₙᵐ(u) and its u-derivative Dₙ obey
-#   Bₙ = α u w Bₙ₋₁ - γ w² Bₙ₋₂,  Dₙ = α (w Bₙ₋₁ + u w Dₙ₋₁) - γ w² Dₙ₋₂.
-# With V = V(r, s, t, u), s, t, u = x/r, y/r, z/r, the chain rule gives
+# Irregular: with w = 1/r and s, t, u = x/r, y/r, z/r, ζ = s + it,
+#   Bₙ = wⁿ⁺¹ Āₙᵐ(u):  Bₙ = α u w Bₙ₋₁ - γ w² Bₙ₋₂,
+#   Dₙ = ∂Bₙ/∂u:       Dₙ = α (w Bₙ₋₁ + u w Dₙ₋₁) - γ w² Dₙ₋₂.
+# Treating V as V(r, s, t, u), the chain rule gives
 #   ∇V = w [(V_s, V_t, V_u) - r̂ (s V_s + t V_t + u V_u - r V_r)],
-# where s V_s + t V_t = m V (ζᵐ is homogeneous of degree m) and r V_r = -(n + 1) V termwise.
-@inline function _evaluate(::Irregular, norm, tab, ::Type{K}, C, S, x, y, z, N, M) where {K}
-    w = inv(sqrt(muladd(x, x, muladd(y, y, z * z))))
-    s, t, u = x * w, y * w, z * w
-    uw, w² = u * w, w * w
-    g, _, l, _, d, _ = _irregular_column(norm, tab, K, C, S, 0, N, w, w, uw, w²)
-    V, S₀, Sᵤ = g, l, d
-    Sₓ = Sᵧ = zero(V)
-    E, F = one(s), zero(s)  # Re ζᵐ, Im ζᵐ
-    Bmm = w
-    for m in 1:M
-        E₋, F₋ = E, F
-        E, F = muladd(E₋, s, -F₋ * t), muladd(F₋, s, E₋ * t)
-        Bmm *= _sectoral(tab, norm, K, m) * w
-        gc, gs, lc, ls, dc, ds = _irregular_column(norm, tab, K, C, S, m, N, Bmm, w, uw, w²)
-        V = muladd(E, gc, muladd(F, gs, V))
-        S₀ = muladd(E, muladd(m, gc, lc), muladd(F, muladd(m, gs, ls), S₀))
-        Sᵤ = muladd(E, dc, muladd(F, ds, Sᵤ))
-        Sₓ = muladd(m, muladd(E₋, gc, F₋ * gs), Sₓ)
-        Sᵧ = muladd(m, muladd(E₋, gs, -F₋ * gc), Sᵧ)
-    end
-    P = muladd(u, Sᵤ, S₀)
-    return V, SVector(w * muladd(-P, s, Sₓ), w * muladd(-P, t, Sᵧ), w * muladd(-P, u, Sᵤ))
-end
-
-# Column sums over n at fixed m of (C, S) × (B, (n + 1) B, D).
-@inline function _irregular_column(norm, tab, ::Type{K}, C, S, m, N, Bmm, w, uw, w²) where {K}
-    B₋, B, D₋, D = zero(Bmm), Bmm, zero(Bmm), zero(Bmm)
-    c, d = @inbounds _coef(C, m, m), _sine(S, m, m)
-    gc, gs = c * B, d * B
-    lc, ls = (m + 1) * gc, (m + 1) * gs
-    dc = ds = zero(gc)
-    @inbounds for n in (m + 1):N
-        α, γ = _recurrence(tab, norm, K, n, m)
-        αuw, γw² = α * uw, γ * w²
-        B, B₋, D, D₋ = muladd(αuw, B, -γw² * B₋), B, muladd(α * w, B, muladd(αuw, D, -γw² * D₋)), D
-        c, d = _coef(C, n, m), _sine(S, n, m)
-        gc, gs = muladd(c, B, gc), muladd(d, B, gs)
-        lc, ls = muladd((n + 1) * c, B, lc), muladd((n + 1) * d, B, ls)
-        dc, ds = muladd(c, D, dc), muladd(d, D, ds)
-    end
-    return gc, gs, lc, ls, dc, ds
-end
-
-# Regular: everything is a polynomial in x, y, z. Rₙ = rⁿ⁻ᵐ Āₙᵐ(z / r) is a polynomial in
-# z and q = r², and (x + iy)ᵐ carries the order, so with Rᶻ = ∂R/∂z, Rᵠ = ∂R/∂q,
+# where s V_s + t V_t = m V (ζᵐ is homogeneous of degree m) and r V_r = -(n + 1) V termwise;
+# the column sums carry the (n + 1 + m) weight directly.
+#
+# Regular: everything is a polynomial in x, y, z, with ζ = x + iy. Rₙ = rⁿ⁻ᵐ Āₙᵐ(z / r) is a
+# polynomial in z and q = r², so with Rᶻ = ∂R/∂z, Rᵠ = ∂R/∂q,
 #   Rₙ = α z Rₙ₋₁ - γ q Rₙ₋₂,
 #   Rᶻₙ = α (Rₙ₋₁ + z Rᶻₙ₋₁) - γ q Rᶻₙ₋₂,
 #   Rᵠₙ = α z Rᵠₙ₋₁ - γ (Rₙ₋₂ + q Rᵠₙ₋₂),
-# and ∇(R Y) = (2 Rᵠ x, 2 Rᵠ y, 2 Rᵠ z + Rᶻ) Y + R ∇Y. No division, so the origin is regular too.
-@inline function _evaluate(::Regular, norm, tab, ::Type{K}, C, S, x, y, z, N, M) where {K}
-    q = muladd(x, x, muladd(y, y, z * z))
-    Amm = one(q)
-    V, _, P, _, Z, _ = _regular_column(norm, tab, K, C, S, 0, N, Amm, z, q)
-    Sₓ = Sᵧ = zero(V)
-    E, F = one(x), zero(x)  # Re, Im of (x + iy)ᵐ
-    for m in 1:M
-        E₋, F₋ = E, F
-        E, F = muladd(E₋, x, -F₋ * y), muladd(F₋, x, E₋ * y)
-        Amm *= _sectoral(tab, norm, K, m)
-        gc, gs, pc, ps, zc, zs = _regular_column(norm, tab, K, C, S, m, N, Amm, z, q)
-        V = muladd(E, gc, muladd(F, gs, V))
-        P = muladd(E, pc, muladd(F, ps, P))
-        Z = muladd(E, zc, muladd(F, zs, Z))
-        Sₓ = muladd(m, muladd(E₋, gc, F₋ * gs), Sₓ)
-        Sᵧ = muladd(m, muladd(E₋, gs, -F₋ * gc), Sᵧ)
-    end
-    P2 = 2P
-    return V, SVector(muladd(P2, x, Sₓ), muladd(P2, y, Sᵧ), muladd(P2, z, Z))
+# and ∇(R Y) = (2 Rᵠ x, 2 Rᵠ y, 2 Rᵠ z + Rᶻ) Y + R ∇Y. No division, so the origin is regular.
+#
+# Either way a column yields sums (G, A, Z) of (C, S) times (radial factor, radial-gradient
+# weight, z-derivative), combined over m with ζᵐ and ζᵐ⁻¹ into V, Σ A ζᵐ, Σ Z ζᵐ and the
+# in-plane derivative of ζᵐ.
+
+struct _IrregularGeometry{T}
+    s::T
+    t::T
+    u::T
+    w::T
+    uw::T
+    w²::T
+end
+struct _RegularGeometry{T}
+    x::T
+    y::T
+    z::T
+    q::T
 end
 
-# Column sums over n at fixed m of (C, S) × (R, Rᵠ, Rᶻ).
-@inline function _regular_column(norm, tab, ::Type{K}, C, S, m, N, Amm, z, q) where {K}
-    R₋, R = zero(Amm), Amm
-    Z₋ = Z = Q₋ = Q = zero(Amm)
+@inline function _geometry(::Irregular, x, y, z)
+    w = inv(sqrt(muladd(x, x, muladd(y, y, z * z))))
+    u = z * w
+    return _IrregularGeometry(x * w, y * w, u, w, u * w, w * w)
+end
+@inline _geometry(::Regular, x, y, z) = _RegularGeometry(x, y, z, muladd(x, x, muladd(y, y, z * z)))
+
+@inline _ζ(g::_IrregularGeometry) = (g.s, g.t)
+@inline _ζ(g::_RegularGeometry) = (g.x, g.y)
+# Factor taking the sectoral radial term from order m - 1 to m, besides σₘ
+@inline _sectoral_step(g::_IrregularGeometry) = g.w
+@inline _sectoral_step(g::_RegularGeometry) = one(g.q)
+@inline _seed(g::_IrregularGeometry) = g.w
+@inline _seed(g::_RegularGeometry) = one(g.q)
+
+# Column state: radial recurrence values at n and n - 1, then sums (Gc, Gs, Ac, As, Zc, Zs).
+@inline function _column_init(::_IrregularGeometry, C, S, m, Bmm)
     c, d = @inbounds _coef(C, m, m), _sine(S, m, m)
-    gc, gs = c * R, d * R
-    pc = ps = zc = zs = zero(gc)
+    gc, gs = c * Bmm, d * Bmm
+    o = zero(Bmm)
+    return (Bmm, o, o, o, gc, gs, (2m + 1) * gc, (2m + 1) * gs, zero(gc), zero(gc))
+end
+@inline function _column_step(g::_IrregularGeometry, st, (α, γ), c, d, n, m)
+    B, B₋, D, D₋, gc, gs, ac, as, zc, zs = st
+    αuw, γw² = α * g.uw, γ * g.w²
+    B, B₋, D, D₋ = muladd(αuw, B, -γw² * B₋), B, muladd(α * g.w, B, muladd(αuw, D, -γw² * D₋)), D
+    k = n + 1 + m
+    return (
+        B, B₋, D, D₋, muladd(c, B, gc), muladd(d, B, gs),
+        muladd(k * c, B, ac), muladd(k * d, B, as), muladd(c, D, zc), muladd(d, D, zs),
+    )
+end
+
+@inline function _column_init(::_RegularGeometry, C, S, m, Amm)
+    c, d = @inbounds _coef(C, m, m), _sine(S, m, m)
+    gc, gs = c * Amm, d * Amm
+    o = zero(Amm)
+    return (Amm, o, o, o, o, o, gc, gs, zero(gc), zero(gc), zero(gc), zero(gc))
+end
+@inline function _column_step(g::_RegularGeometry, st, (α, γ), c, d, n, m)
+    R, R₋, Z, Z₋, Q, Q₋, gc, gs, ac, as, zc, zs = st
+    αz, γq = α * g.z, γ * g.q
+    R, R₋, Z, Z₋, Q, Q₋ = muladd(αz, R, -γq * R₋), R,
+        muladd(α, R, muladd(αz, Z, -γq * Z₋)), Z,
+        muladd(αz, Q, -γ * muladd(g.q, Q₋, R₋)), Q
+    return (
+        R, R₋, Z, Z₋, Q, Q₋, muladd(c, R, gc), muladd(d, R, gs),
+        muladd(c, Q, ac), muladd(d, Q, as), muladd(c, Z, zc), muladd(d, Z, zs),
+    )
+end
+
+@inline _column_sums(st::Tuple) = ntuple(i -> st[length(st) - 6 + i], Val(6))
+
+Base.@propagate_inbounds _step(g, st, tab, norm, K, C, S, n, m) =
+    _column_step(g, st, _recurrence(tab, norm, K, n, m), _coef(C, n, m), _sine(S, n, m), n, m)
+
+@inline function _column(g, norm, tab, K, C, S, m, N, seed)
+    st = _column_init(g, C, S, m, seed)
     @inbounds for n in (m + 1):N
-        α, γ = _recurrence(tab, norm, K, n, m)
-        αz, γq = α * z, γ * q
-        R, R₋, Z, Z₋, Q, Q₋ = muladd(αz, R, -γq * R₋), R,
-            muladd(α, R, muladd(αz, Z, -γq * Z₋)), Z,
-            muladd(αz, Q, -γ * muladd(q, Q₋, R₋)), Q
-        c, d = _coef(C, n, m), _sine(S, n, m)
-        gc, gs = muladd(c, R, gc), muladd(d, R, gs)
-        pc, ps = muladd(c, Q, pc), muladd(d, Q, ps)
-        zc, zs = muladd(c, Z, zc), muladd(d, Z, zs)
+        st = _step(g, st, tab, norm, K, C, S, n, m)
     end
-    return gc, gs, pc, ps, zc, zs
+    return _column_sums(st)
+end
+
+# Orders m and m + 1 (≤ N) as two interleaved, independent recurrences.
+@inline function _column_pair(g, norm, tab, K, C, S, m, N, seed₀, seed₁)
+    @inbounds begin
+        st₀ = _step(g, _column_init(g, C, S, m, seed₀), tab, norm, K, C, S, m + 1, m)
+        st₁ = _column_init(g, C, S, m + 1, seed₁)
+        for n in (m + 2):N
+            st₀ = _step(g, st₀, tab, norm, K, C, S, n, m)
+            st₁ = _step(g, st₁, tab, norm, K, C, S, n, m + 1)
+        end
+    end
+    return _column_sums(st₀), _column_sums(st₁)
+end
+
+# Accumulators (V, A, Z, Sₓ, Sᵧ) += column m with ζᵐ = E + iF, ζᵐ⁻¹ = E₋ + iF₋.
+@inline function _accumulate((V, A, Z, Sₓ, Sᵧ), (gc, gs, ac, as, zc, zs), m, E, F, E₋, F₋)
+    return (
+        muladd(E, gc, muladd(F, gs, V)),
+        muladd(E, ac, muladd(F, as, A)),
+        muladd(E, zc, muladd(F, zs, Z)),
+        muladd(m, muladd(E₋, gc, F₋ * gs), Sₓ),
+        muladd(m, muladd(E₋, gs, -F₋ * gc), Sᵧ),
+    )
+end
+
+@inline _next_power(E, F, s, t) = (muladd(E, s, -F * t), muladd(F, s, E * t))
+
+@inline function _evaluate(g, norm, tab, ::Type{K}, C, S, N, M) where {K}
+    s, t = _ζ(g)
+    h = _sectoral_step(g)
+    seed = _seed(g)
+    E, F, E₋, F₋ = one(s), zero(s), zero(s), zero(s)
+    o = zero(promote_type(typeof(seed), eltype(C), eltype(S)))
+    acc = (o, o, o, o, o)
+    m = 0
+    while m < M
+        seed₁ = seed * (_sectoral(tab, norm, K, m + 1) * h)
+        sums₀, sums₁ = _column_pair(g, norm, tab, K, C, S, m, N, seed, seed₁)
+        acc = _accumulate(acc, sums₀, m, E, F, E₋, F₋)
+        E₋, F₋, (E, F) = E, F, _next_power(E, F, s, t)
+        acc = _accumulate(acc, sums₁, m + 1, E, F, E₋, F₋)
+        E₋, F₋, (E, F) = E, F, _next_power(E, F, s, t)
+        m += 2
+        m <= M && (seed = seed₁ * (_sectoral(tab, norm, K, m) * h))
+    end
+    if m == M
+        acc = _accumulate(acc, _column(g, norm, tab, K, C, S, m, N, seed), m, E, F, E₋, F₋)
+    end
+    return _finish(g, acc)
+end
+
+@inline function _finish(g::_IrregularGeometry, (V, A, Z, Sₓ, Sᵧ))
+    P = muladd(g.u, Z, A)
+    return V, SVector(g.w * muladd(-P, g.s, Sₓ), g.w * muladd(-P, g.t, Sᵧ), g.w * muladd(-P, g.u, Z))
+end
+@inline function _finish(g::_RegularGeometry, (V, A, Z, Sₓ, Sᵧ))
+    A2 = 2A
+    return V, SVector(muladd(A2, g.x, Sₓ), muladd(A2, g.y, Sᵧ), muladd(A2, g.z, Z))
 end
 
 # Sₙ₀ is never read: zonal columns may hold anything there.
