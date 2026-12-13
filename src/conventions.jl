@@ -20,3 +20,20 @@ end
 
 # Sectoral ratio σₘ = Āₘᵐ / Āₘ₋₁ᵐ⁻¹ (m ≥ 1), where P̄ₘᵐ = Āₘᵐ sinᵐθ and Ā₀⁰ = 1.
 sectoral(::_Schmidt, ::Type{T}, m) where {T} = m == 1 ? one(T) : sqrt(T(2m - 1) / T(2m))
+
+struct _FullyNormalized <: Normalization end
+
+"""
+Geodetic full normalization multiplies `Pₙᵐ` by `√((2 - δₘ₀) (2n + 1) (n - m)! / (n + m)!)`.
+"""
+const FullyNormalized = _FullyNormalized()
+Base.show(io::IO, ::_FullyNormalized) = print(io, "FullyNormalized")
+
+function recurrence(::_FullyNormalized, ::Type{T}, n, m) where {T}
+    d = T((n - m) * (n + m))
+    α = sqrt(T((2n - 1) * (2n + 1)) / d)
+    γ = n == m + 1 ? zero(T) : sqrt(T((2n + 1) * (n - 1 - m) * (n - 1 + m)) / (T(2n - 3) * d))
+    return α, γ
+end
+
+sectoral(::_FullyNormalized, ::Type{T}, m) where {T} = m == 1 ? sqrt(T(3)) : sqrt(T(2m + 1) / T(2m))

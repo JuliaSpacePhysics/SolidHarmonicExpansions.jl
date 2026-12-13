@@ -5,6 +5,7 @@
             (Irregular, Schmidt, [0.05, 0.02, 1.1], (;)),
             (Irregular, Schmidt, 6371.2 .* [-0.2, 0.9, -1.7], (; radius = 6371.2, scale = 6371.2)),
             (Irregular, Schmidt, [0.6, 0.7, -0.9], (; degree = 5, order = 2)),
+            (Irregular, FullyNormalized, [0.7, -1.1, 0.4], (;)),
         )
         e = kind(normalization, C, S; options...)
         f(y) = Oracle.potential(kind, normalization, C, S, y; options...)
@@ -79,7 +80,7 @@ end
     g32 = gradient(e32, x32)
     @test g32 isa SVector{3, Float32}
     @test g32 ≈ gradient(e, x) rtol = 1.0e-5
-    for normalization in (Schmidt,)
+    for normalization in (Schmidt, FullyNormalized)
         eb = Irregular(normalization, big.(C), big.(S))
         V, ∇V = value_and_gradient(eb, big.(x))
         f(y) = Oracle.potential(Irregular, normalization, C, S, y)

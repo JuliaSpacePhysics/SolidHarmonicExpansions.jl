@@ -32,6 +32,8 @@ RecurrenceCache(norm::Normalization) = RecurrenceCache(norm, ReentrantLock(), Re
 recurrence_cache(::Normalization) = nothing
 const SCHMIDT_CACHE = RecurrenceCache(Schmidt)
 recurrence_cache(::_Schmidt) = SCHMIDT_CACHE
+const FULLY_NORMALIZED_CACHE = RecurrenceCache(FullyNormalized)
+recurrence_cache(::_FullyNormalized) = FULLY_NORMALIZED_CACHE
 
 @inline function recurrence_table(cache::RecurrenceCache, degree)
     table = @atomic cache.table
