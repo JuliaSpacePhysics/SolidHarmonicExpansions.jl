@@ -1,8 +1,12 @@
-# Recurrence constants depend only on (n, m), so one table per normalization serves every
-# expansion. Tables only grow, and are swapped atomically: readers never lock.
+# Expansions with the same normalization share a table. Growth publishes a
+# fresh table atomically so readers can keep using the previous one.
 
-# Triangular index of (n, m), shared with the packed coefficient layout.
-@inline _tri(n, m) = (n * (n + 1)) >> 1 + m + 1
+# Pair j stores orders 2j and 2j+1 interleaved for n = 2j+1:N.
+_pair_offset(N, j) = 2j * (N + 1 - j)
+function _recurrence_index(N, n, m)
+    j = m >> 1
+    return _pair_offset(N, j) + 2 * (n - 2j) - 1 + (m & 1)
+end
 
 # Mutable so the `@atomic` field holds a reference rather than an inline (locked) struct.
 mutable struct RecurrenceTable
@@ -13,10 +17,11 @@ mutable struct RecurrenceTable
 end
 
 function RecurrenceTable(norm::Normalization, degree)
-    α = zeros(_tri(degree, degree))
-    γ = zeros(_tri(degree, degree))
-    for n in 1:degree, m in 0:(n - 1)
-        α[_tri(n, m)], γ[_tri(n, m)] = recurrence(norm, Float64, n, m)
+    α = zeros(_pair_offset(degree, cld(degree, 2)))
+    γ = similar(α)
+    for m in 0:(degree - 1), n in (m + 1):degree
+        i = _recurrence_index(degree, n, m)
+        α[i], γ[i] = recurrence(norm, Float64, n, m)
     end
     σ = [sectoral(norm, Float64, m) for m in 1:degree]
     return RecurrenceTable(α, γ, σ, degree)
@@ -35,7 +40,7 @@ recurrence_cache(::_Schmidt) = SCHMIDT_CACHE
 const FULLY_NORMALIZED_CACHE = RecurrenceCache(FullyNormalized)
 recurrence_cache(::_FullyNormalized) = FULLY_NORMALIZED_CACHE
 
-@inline function recurrence_table(cache::RecurrenceCache, degree)
+function recurrence_table(cache::RecurrenceCache, degree)
     table = @atomic cache.table
     return table.degree >= degree ? table : _grow!(cache, degree)
 end
@@ -51,17 +56,28 @@ end
     end
 end
 
-# Float64 tables are exact enough for IEEE floats; wider types compute constants on the fly.
-@inline _table(norm, ::Type{K}, degree) where {K} = _table(recurrence_cache(norm), K, degree)
-@inline _table(::Nothing, ::Type, degree) = nothing
-@inline _table(cache::RecurrenceCache, ::Type{K}, degree) where {K} =
-    K <: Base.IEEEFloat ? recurrence_table(cache, degree) : nothing
-
-@inline function _recurrence(tab::RecurrenceTable, norm, ::Type{K}, n, m) where {K}
-    k = _tri(n, m)
-    return @inbounds K(tab.α[k]), K(tab.γ[k])
+struct _OnDemandRecurrences{T, N}
+    normalization::N
 end
-@inline _recurrence(::Nothing, norm, ::Type{K}, n, m) where {K} = recurrence(norm, K, n, m)
 
-@inline _sectoral(tab::RecurrenceTable, norm, ::Type{K}, m) where {K} = @inbounds K(tab.σ[m])
-@inline _sectoral(::Nothing, norm, ::Type{K}, m) where {K} = sectoral(norm, K, m)
+function _recurrences(norm, ::Type{T}, degree) where {T}
+    cache = recurrence_cache(norm)
+    if T === Float64 && cache !== nothing
+        return recurrence_table(cache, degree)
+    end
+    return _OnDemandRecurrences{T, typeof(norm)}(norm)
+end
+
+function _recurrence(tab::RecurrenceTable, n, m)
+    i = _recurrence_index(tab.degree, n, m)
+    return @inbounds tab.α[i], tab.γ[i]
+end
+# ((αₙᵐ, αₙᵐ⁺¹), (γₙᵐ, γₙᵐ⁺¹)) for even m, adjacent in the pair layout.
+function _recurrence_pair(tab::RecurrenceTable, n, m)
+    i = _recurrence_index(tab.degree, n, m)
+    return @inbounds (tab.α[i], tab.α[i + 1]), (tab.γ[i], tab.γ[i + 1])
+end
+_sectoral(tab::RecurrenceTable, m) = @inbounds tab.σ[m]
+
+_recurrence(t::_OnDemandRecurrences{T}, n, m) where {T} = recurrence(t.normalization, T, n, m)
+_sectoral(t::_OnDemandRecurrences{T}, m) where {T} = sectoral(t.normalization, T, m)

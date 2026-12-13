@@ -41,10 +41,12 @@ Specify `degree` if the length of `C` is not triangular.
 """
 (Irregular, Regular)
 
+_packed_offset(n, m) = ((n * (n + 1)) >> 1) + m
+
 _max_degree(C::AbstractMatrix) = size(C, 1) - 1
 function _max_degree(C::AbstractVector)
     N = (isqrt(8 * length(C) + 1) - 3) ÷ 2
-    _tri(N, N) == length(C) || throw(ArgumentError("packed coefficient vector of length $(length(C)) is not triangular; pass `degree`"))
+    _packed_offset(N, N) + 1 == length(C) || throw(ArgumentError("packed coefficient vector of length $(length(C)) is not triangular; pass `degree`"))
     return N
 end
 _max_degree(C::AbstractArray) = throw(ArgumentError("coefficients must be a matrix or a packed vector"))
@@ -53,13 +55,13 @@ _check_coefficients(C::AbstractMatrix, N, M) =
     checkbounds(Bool, C, firstindex(C, 1) + N, firstindex(C, 2) + M) ||
     throw(DimensionMismatch("coefficient matrix of size $(size(C)) is too small for degree $N, order $M"))
 _check_coefficients(C::AbstractVector, N, M) =
-    checkbounds(Bool, C, firstindex(C) + _tri(N, M) - 1) ||
+    checkbounds(Bool, C, firstindex(C) + _packed_offset(N, M)) ||
     throw(DimensionMismatch("packed coefficient vector of length $(length(C)) is too small for degree $N, order $M"))
 _check_coefficients(C::AbstractArray, N, M) = _max_degree(C)
 
 # Bounds are validated at construction.
 Base.@propagate_inbounds _coef(C::AbstractMatrix, n, m) = C[firstindex(C, 1) + n, firstindex(C, 2) + m]
-Base.@propagate_inbounds _coef(C::AbstractVector, n, m) = C[firstindex(C) + _tri(n, m) - 1]
+Base.@propagate_inbounds _coef(C::AbstractVector, n, m) = C[firstindex(C) + _packed_offset(n, m)]
 
 Base.summary(io::IO, e::SolidHarmonicExpansion) = show(io, e)
 

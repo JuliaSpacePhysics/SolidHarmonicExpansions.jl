@@ -5,5 +5,5 @@ using TestItems, TestItemRunner
 
 @testitem "Aqua" begin
     using Aqua
-    Aqua.test_all(SolidHarmonicExpansions)
+    Aqua.test_all(SolidHarmonicExpansions; persistent_tasks = false)
 end

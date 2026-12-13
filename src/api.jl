@@ -44,7 +44,7 @@ SphericalPoint(r, θ::Real, φ::Real) = SphericalPoint(r, promote(float(θ), flo
     return V, SVector(r̂' * g, gθ, gφ)
 end
 
-@inline function _xyz(x)
+function _xyz(x)
     length(x) == 3 || throw(DimensionMismatch("position must have 3 components, got $(length(x))"))
     i = firstindex(x)
     return @inbounds float(x[i]), float(x[i + 1]), float(x[i + 2])

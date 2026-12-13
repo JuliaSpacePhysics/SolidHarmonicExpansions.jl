@@ -91,6 +91,24 @@ end
     @test gradient(e, p) ≈ basis * g rtol = 1.0e-14
     @test e(p) ≈ e(x) rtol = 1.0e-14
     @test (@allocated gradient(e, p)) == 0
+
+    # V = 10^308 (1 + x) at x = 1. Only the sum across orders overflows,
+    # so the hardware flag reveals whether gradient computed and discarded V.
+    # Julia's openlibm (`Base.Math.libm`) lacks fenv on Linux; glibc's libm has it.
+    libm = Sys.islinux() ? "libm.so.6" : Base.Math.libm
+    function check_overflow(f, e, p)
+        flag = Base.Rounding.JL_FE_OVERFLOW
+        ccall((:feclearexcept, libm), Cint, (Cint,), flag)
+        result = @noinline f(e, p)
+        raised = ccall((:fetestexcept, libm), Cint, (Cint,), flag)
+        return result, !iszero(raised)
+    end
+    C = [1e308 0.0; 0.0 1e308]
+    e = Regular(Schmidt, C, zero(C))
+    p = SphericalPoint(1.0, π / 2, 0.0)
+    (V, g), overflow = check_overflow(value_and_gradient, e, p)
+    @test isinf(V) && overflow
+    @test check_overflow(gradient, e, p) == (g, false)
 end
 
 @testitem "Coefficient layouts and element types" setup = [Oracle] begin
