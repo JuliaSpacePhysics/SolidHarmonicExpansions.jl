@@ -120,7 +120,7 @@ end
     @test g32 ≈ gradient(e, x) rtol = 1.0e-5
     for normalization in (Schmidt, FullyNormalized)
         eb = Irregular(normalization, big.(C), big.(S))
-        V, ∇V = value_and_gradient(eb, big.(x))
+        V, ∇V = @inferred value_and_gradient(eb, big.(x))
         f(y) = Oracle.potential(Irregular, normalization, C, S, y)
         @test V ≈ f(big.(x)) rtol = 1.0e-60
         @test ∇V ≈ ForwardDiff.gradient(f, big.(x)) rtol = 1.0e-60
@@ -169,4 +169,26 @@ end
     ref = [gradient(Irregular(Schmidt, Ce, Se; degree = n), x) for n in 150:200]
     res = fetch.([Threads.@spawn gradient(Irregular(Schmidt, Ce, Se; degree = n), x) for n in 150:200])
     @test res == ref
+end
+
+@testitem "Extended range near the poles and at extreme radii" setup = [Oracle] begin
+    using ForwardDiff
+    # Āₙᵐ overflows and sinᵐθ underflows here without extended range; BigFloat has neither problem
+    N = 1500
+    C = [n >= 2 ? cos(0.7n + 0.3m) * 1.0e-6 / n^2 : Float64(n == 0) for n in 0:N, m in 0:N]
+    S = [n >= 2 ? sin(0.5n - 0.9m) * 1.0e-6 / n^2 : 0.0 for n in 0:N, m in 0:N]
+    polar = Irregular(FullyNormalized, C, S)
+    # Only m ≤ 1 contributes to the gradient on axis. At θ = 0.05 the
+    # significant orders extend to N sin θ ≈ 75; retain a margin in the reference.
+    for (θ, order) in ((0.0, 1), (0.05, 160))
+        x = [sin(θ) * cos(0.4), sin(θ) * sin(0.4), cos(θ)]
+        ref = Irregular(FullyNormalized, C, S; order)
+        @test gradient(polar, x) ≈ gradient(ref, big.(x)) rtol = 1.0e-14
+    end
+    # low degree keeps the full exponent range: deep downward continuation, regular far out
+    C, S = Oracle.random_coefficients(100; rng_seed = 0)
+    for (kind, x) in ((Irregular, [0.05, 0.1, -0.08]), (Regular, [4.0, -6.0, 3.0]))
+        e = kind(FullyNormalized, C, S)
+        @test gradient(e, x) ≈ gradient(e, big.(x)) rtol = 1.0e-13
+    end
 end

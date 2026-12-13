@@ -1,10 +1,11 @@
 # Evaluation at a point ξ = x / radius, returning V and ∇V in units of `scale` and `scale / radius`.
 #
-# Both kernels are Cartesian and division-free on the polar axis: the sinᵐθ factor of P̄ₙᵐ is
-# absorbed into the order factor (Pines 1973), P̄ₙᵐ(cos θ) sinᵐθ-free part Āₙᵐ times
-# {Re, Im} ζᵐ, so the recurrence in n runs on polynomials. At fixed m it is fused with the
-# coefficient sums ("column sums"), so no basis is stored and the cost is O(N M) per point.
-# Each column is one serial recurrence, so columns are processed in pairs to overlap latency.
+# Neither kernel divides by sin θ (Pines 1973). With
+# P̄ₙᵐ(cos θ) = Āₙᵐ(cos θ) sinᵐθ, the factor sinᵐθ {cos, sin}(mφ) = {Re, Im} ζᵐ is a polynomial in
+# x/r, y/r, and so is Āₙᵐ in z/r. The recurrence in n at fixed m runs on Āₙᵐ and is fused with
+# the coefficient sums ("column sums"), so no basis is stored and the cost is O(N M) per point.
+# Each column is one serial recurrence, so columns are processed in pairs to overlap latency;
+# column loops stay out of line, which keeps the driver from crowding their registers.
 
 # Precision of recurrence constants: that of the position and coefficients, without units
 # (`one` strips them). Other number types (e.g. dual numbers) take Float64 constants.
@@ -111,7 +112,7 @@ end
 Base.@propagate_inbounds _step(g, st, tab, norm, K, C, S, n, m) =
     _column_step(g, st, _recurrence(tab, norm, K, n, m), _coef(C, n, m), _sine(S, n, m), n, m)
 
-@inline function _column(g, norm, tab, K, C, S, m, N, seed)
+@noinline function _column(g, norm, tab, ::Type{K}, C, S, m, N, seed) where {K}
     st = _column_init(g, C, S, m, seed)
     @inbounds for n in (m + 1):N
         st = _step(g, st, tab, norm, K, C, S, n, m)
@@ -120,7 +121,7 @@ Base.@propagate_inbounds _step(g, st, tab, norm, K, C, S, n, m) =
 end
 
 # Orders m and m + 1 (≤ N) as two interleaved, independent recurrences.
-@inline function _column_pair(g, norm, tab, K, C, S, m, N, seed₀, seed₁)
+@noinline function _column_pair(g, norm, tab, ::Type{K}, C, S, m, N, seed₀, seed₁) where {K}
     @inbounds begin
         st₀ = _step(g, _column_init(g, C, S, m, seed₀), tab, norm, K, C, S, m + 1, m)
         st₁ = _column_init(g, C, S, m + 1, seed₁)
@@ -133,7 +134,7 @@ end
 end
 
 # Accumulators (V, A, Z, Sₓ, Sᵧ) += column m with ζᵐ = E + iF, ζᵐ⁻¹ = E₋ + iF₋.
-@inline function _accumulate((V, A, Z, Sₓ, Sᵧ), (gc, gs, ac, as, zc, zs), m, E, F, E₋, F₋)
+@inline function _accumulate((V, A, Z, Sₓ, Sᵧ), (gc, gs, ac, as, zc, zs), m, (E, F, E₋, F₋, _))
     return (
         muladd(E, gc, muladd(F, gs, V)),
         muladd(E, ac, muladd(F, as, A)),
@@ -145,28 +146,61 @@ end
 
 @inline _next_power(E, F, s, t) = (muladd(E, s, -F * t), muladd(F, s, E * t))
 
+# Extended range. Āₙᵐ (sin-free) overflows near the poles at high order while ζᵐ ~ sinᵐθ
+# underflows, although their product P̄ₙᵐ is moderate. So ζᵐ is carried as a mantissa
+# (E, F) times 2ᵏ, renormalized when small, and each column's seed carries 2^-k: column
+# values then track P̄ₙᵐ rather than Āₙᵐ. A fixed boost 2ᵀ keeps seeds of columns that
+# only become significant at high degree from underflowing; it is removed at the end.
+# All factors are powers of two, so no rounding is introduced.
+#
+# The boost matters only when the smallest significant sectoral term, ~2^(-0.53 N) (sinᵐθ at
+# sin θ ≈ m / N, minimized at m = N / e), nears the bottom of the exponent range, so it grows
+# with the degree and is absent at low degree, keeping the full range for large or small r.
+# Column values reach 2ᵀ / τ times P̄ₙᵐ (D values n² more), so T stays well below floatmax.
+@inline function _range(::Type{K}, N) where {K <: Base.IEEEFloat}
+    e = exponent(floatmax(K))
+    T = clamp(cld(3N, 5) - e + 32, 0, 3e ÷ 4)
+    return ldexp(one(K), T), ldexp(one(K), -T), ldexp(one(K), -(e ÷ 16))
+end
+@inline _range(::Type, N) = (true, true, false)  # wide exponent range: never rescale
+
+# Column frame: ζᵐ and ζᵐ⁻¹ as mantissas sharing one exponent, and the scaled seed.
+@inline function _advance((E, F, _, _, seed), s, t, factor)
+    E′, F′ = _next_power(E, F, s, t)
+    return (E′, F′, E, F, seed * factor)
+end
+
+# Moves a factor τ from the mantissas to the seed when ζᵐ is small. Decided one column
+# early (from the previous frame) so the test is off the seeds' critical path; the
+# mantissa then dips at most a factor sin²θ below τ.
+@inline function _rescale((E, F, E₋, F₋, seed), small, τ)
+    a, b = ifelse(small, inv(τ), one(τ)), ifelse(small, τ, one(τ))
+    return (E * a, F * a, E₋ * a, F₋ * a, seed * b)
+end
+@inline _is_small((E, F, _, _, _), τ) = (abs(E) < τ) & (abs(F) < τ)
+@inline _is_small(_, ::Bool) = false
+@inline _rescale(f, _, ::Bool) = f
+
 @inline function _evaluate(g, norm, tab, ::Type{K}, C, S, N, M) where {K}
     s, t = _ζ(g)
     h = _sectoral_step(g)
-    seed = _seed(g)
-    E, F, E₋, F₋ = one(s), zero(s), zero(s), zero(s)
-    o = seed * (zero(eltype(C)) + zero(eltype(S)))
+    up, down, τ = _range(K, N)
+    f₀ = (one(s), zero(s), zero(s), zero(s), _seed(g) * up)
+    o = f₀[5] * (zero(eltype(C)) + zero(eltype(S)))
     acc = (o, o, o, o, o)
     m = 0
     while m < M
-        seed₁ = seed * (_sectoral(tab, norm, K, m + 1) * h)
-        sums₀, sums₁ = _column_pair(g, norm, tab, K, C, S, m, N, seed, seed₁)
-        acc = _accumulate(acc, sums₀, m, E, F, E₋, F₋)
-        E₋, F₋, (E, F) = E, F, _next_power(E, F, s, t)
-        acc = _accumulate(acc, sums₁, m + 1, E, F, E₋, F₋)
-        E₋, F₋, (E, F) = E, F, _next_power(E, F, s, t)
+        f₁ = _advance(f₀, s, t, _sectoral(tab, norm, K, m + 1) * h)
+        small = _is_small(f₁, τ)
+        sums₀, sums₁ = _column_pair(g, norm, tab, K, C, S, m, N, f₀[5], f₁[5])
+        acc = _accumulate(_accumulate(acc, sums₀, m, f₀), sums₁, m + 1, f₁)
         m += 2
-        m <= M && (seed = seed₁ * (_sectoral(tab, norm, K, m) * h))
+        m <= M && (f₀ = _rescale(_advance(f₁, s, t, _sectoral(tab, norm, K, m) * h), small, τ))
     end
     if m == M
-        acc = _accumulate(acc, _column(g, norm, tab, K, C, S, m, N, seed), m, E, F, E₋, F₋)
+        acc = _accumulate(acc, _column(g, norm, tab, K, C, S, m, N, f₀[5]), m, f₀)
     end
-    return _finish(g, acc)
+    return _finish(g, map(a -> a * down, acc))
 end
 
 @inline function _finish(g::_IrregularGeometry, (V, A, Z, Sₓ, Sᵧ))
