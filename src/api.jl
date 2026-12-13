@@ -1,8 +1,7 @@
 """
-    value_and_gradient(e::SolidHarmonicExpansion, x) -> (V, ∇V)
+    value_and_gradient(e, x) -> (V, ∇V)
 
-Potential and its gradient at position `x`, in one pass. `x` is Cartesian (any
-3-component indexable, in the units of `e.radius`), with Cartesian gradient.
+Compute the potential and its [`gradient`](@ref) at `x` in one pass.
 """
 @inline function value_and_gradient(e::SolidHarmonicExpansion, x)
     ξ₁, ξ₂, ξ₃ = map(Base.Fix2(/, e.radius), _xyz(x))
@@ -14,11 +13,37 @@ end
 Base.broadcastable(e::SolidHarmonicExpansion) = Ref(e)
 
 """
-    gradient(e::SolidHarmonicExpansion, x) -> SVector{3}
+    gradient(e, x)
 
-Spatial gradient of `e(x)`, in Cartesian components.
+Pass `x` as three Cartesian coordinates or a [`SphericalPoint`](@ref), using
+the same length units as the reference radius. The gradient uses the
+corresponding Cartesian or local basis.
 """
 @inline gradient(e::SolidHarmonicExpansion, x) = last(value_and_gradient(e, x))
+
+"""
+    SphericalPoint(r, θ, φ)
+
+Radius `r`, colatitude `θ` and east longitude `φ` (angles in radians).
+Gradient components are ordered outward, south, east. At either pole,
+`φ` sets the orientation of the tangent basis.
+"""
+struct SphericalPoint{T <: Real}
+    r::T
+    θ::T
+    φ::T
+end
+SphericalPoint(r, θ, φ) = SphericalPoint(promote(float(r), float(θ), float(φ))...)
+
+@inline function value_and_gradient(e::SolidHarmonicExpansion, p::SphericalPoint)
+    sinθ, cosθ = sincos(p.θ)
+    sinφ, cosφ = sincos(p.φ)
+    r̂ = SVector(sinθ * cosφ, sinθ * sinφ, cosθ)
+    V, g = value_and_gradient(e, p.r * r̂)
+    gθ = muladd(cosθ, muladd(cosφ, g[1], sinφ * g[2]), -sinθ * g[3])
+    gφ = muladd(-sinφ, g[1], cosφ * g[2])
+    return V, SVector(r̂' * g, gθ, gφ)
+end
 
 @inline function _xyz(x)
     length(x) == 3 || throw(DimensionMismatch("position must have 3 components, got $(length(x))"))

@@ -70,6 +70,29 @@ end
     end
 end
 
+@testitem "Spherical coordinates" setup = [Oracle] begin
+    using StaticArrays
+    # dipole g₁⁰: B = -∇V = (2 cos θ, sin θ, 0) g₁⁰ / r³, including the poles
+    g = zeros(2, 2); g[2, 1] = 1.0
+    e = Irregular(Schmidt, g, zeros(2, 2))
+    for (r, θ, φ) in ((2.0, 0.7, 1.3), (1.5, 0.0, 0.4), (1.5, π, -2.0))
+        V, ∇V = value_and_gradient(e, SphericalPoint(r, θ, φ))
+        @test V ≈ cos(θ) / r^2
+        @test -∇V ≈ [2cos(θ), sin(θ), 0] / r^3 atol = 1.0e-15
+    end
+    # general field: components are projections of the Cartesian gradient
+    C, S = Oracle.random_coefficients(8)
+    e = Irregular(Schmidt, C, S; radius = 2)
+    r, θ, φ = 3.1, 1.2, -0.4
+    x = r * SA[sin(θ) * cos(φ), sin(θ) * sin(φ), cos(θ)]
+    g = gradient(e, x)
+    basis = SA[sin(θ)*cos(φ) sin(θ)*sin(φ) cos(θ); cos(θ)*cos(φ) cos(θ)*sin(φ) -sin(θ); -sin(φ) cos(φ) 0]
+    p = SphericalPoint(r, θ, φ)
+    @test gradient(e, p) ≈ basis * g rtol = 1.0e-14
+    @test e(p) ≈ e(x) rtol = 1.0e-14
+    @test (@allocated gradient(e, p)) == 0
+end
+
 @testitem "Coefficient layouts and element types" setup = [Oracle] begin
     using ForwardDiff, StaticArrays
     C, S = Oracle.random_coefficients(6)
