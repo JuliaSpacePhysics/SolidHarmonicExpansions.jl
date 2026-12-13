@@ -4,8 +4,7 @@
 Compute the potential and its [`gradient`](@ref) at `x` in one pass.
 """
 @inline function value_and_gradient(e::SolidHarmonicExpansion, x)
-    ξ₁, ξ₂, ξ₃ = map(Base.Fix2(/, e.radius), _xyz(x))
-    V, ∇V = _evaluate(e, ξ₁, ξ₂, ξ₃)
+    V, ∇V = _evaluate(e, map(Base.Fix2(/, e.radius), _xyz(x))...)
     return e.scale * V, e.scale * (∇V / e.radius)
 end
 
@@ -33,7 +32,7 @@ struct SphericalPoint{R, T <: Real}
     θ::T
     φ::T
 end
-SphericalPoint(r, θ, φ) = SphericalPoint(r, promote(float(θ), float(φ))...)
+SphericalPoint(r, θ::Real, φ::Real) = SphericalPoint(r, promote(float(θ), float(φ))...)
 
 @inline function value_and_gradient(e::SolidHarmonicExpansion, p::SphericalPoint)
     sinθ, cosθ = sincos(p.θ)

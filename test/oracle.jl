@@ -25,6 +25,7 @@
         u, φ = x[3] / r, atan(x[2], x[1])
         V = zero(r)
         for n in 0:degree, m in 0:min(n, order)
+            iszero(C[n + 1, m + 1]) && (m == 0 || iszero(S[n + 1, m + 1])) && continue
             Y = C[n + 1, m + 1] * cos(m * φ) + (m == 0 ? 0 : S[n + 1, m + 1] * sin(m * φ))
             V += radial(kind, r / radius, n) * normalization(norm, n, m) * legendre(n, m, u) * Y
         end

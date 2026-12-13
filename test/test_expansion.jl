@@ -112,18 +112,14 @@ end
     S′ = copy(S); S′[:, 1] .= NaN
     @test gradient(Irregular(Schmidt, C, S′), x) == gradient(e, x)
 
-    # Float32 stays Float32; BigFloat reaches beyond Float64 precision
-    e32 = Irregular(Schmidt, Float32.(C), Float32.(S))
+    # BigFloat coefficients reach beyond Float64 precision, also from a narrower position
     x32 = Float32.(x)
-    g32 = gradient(e32, x32)
-    @test g32 isa SVector{3, Float32}
-    @test g32 ≈ gradient(e, x) rtol = 1.0e-5
     for normalization in (Schmidt, FullyNormalized)
         eb = Irregular(normalization, big.(C), big.(S))
-        V, ∇V = @inferred value_and_gradient(eb, big.(x))
+        V, ∇V = @inferred value_and_gradient(eb, x32)
         f(y) = Oracle.potential(Irregular, normalization, C, S, y)
-        @test V ≈ f(big.(x)) rtol = 1.0e-60
-        @test ∇V ≈ ForwardDiff.gradient(f, big.(x)) rtol = 1.0e-60
+        @test V ≈ f(big.(x32)) rtol = 1.0e-60
+        @test ∇V ≈ ForwardDiff.gradient(f, big.(x32)) rtol = 1.0e-60
     end
 end
 
@@ -133,12 +129,26 @@ end
     e = Irregular(Schmidt, C, S; radius = 6371.2, scale = 6371.2)
     eu = Irregular(Schmidt, C .* u"nT", S .* u"nT"; radius = 6371.2u"km", scale = 6371.2u"km")
     x = [7000.0, -2000.0, 3000.0]
-    V, ∇V = value_and_gradient(eu, x .* u"km")
+    V, ∇V = value_and_gradient(eu, (1000 .* x) .* u"m")
     @test V ≈ e(x) * u"nT*km"
     @test ∇V ≈ gradient(e, x) .* u"nT"
     r = sqrt(sum(abs2, x))
     @test gradient(eu, SphericalPoint(r * u"km", acos(x[3] / r), atan(x[2], x[1]))) ≈
         gradient(e, SphericalPoint(r, acos(x[3] / r), atan(x[2], x[1]))) .* u"nT"
+    @test_throws MethodError SphericalPoint(1.0, 1.0u"rad", 0.0u"rad")
+end
+
+@testitem "Mixed number types" begin
+    using ForwardDiff
+    for kind in (Irregular, Regular)
+        e = kind(Schmidt, [0.0, 1.0, 0.0], [0.0, 0.0, 2.0])  # C₁₀ = 1, S₁₁ = 2
+        @test ForwardDiff.derivative(t -> e((0.0, t, 1.0)), 0.0) ≈ 2
+        @test ForwardDiff.derivative(t -> e((0.0, 0.0, t)), 1.0) ≈ (kind === Regular ? 1 : -2)
+        @test e((1.0f0, 0.0, 1.0)) ≈ (kind === Regular ? 1 : 1 / sqrt(2)^3)
+    end
+    # Fit a dipole coefficient from a field sample.
+    field(c) = -gradient(Irregular(Schmidt, [0, c, 0], zeros(3)), (0.0, 0.0, 2.0))[3]
+    @test ForwardDiff.derivative(field, 1.0) ≈ 0.25
 end
 
 @testitem "Constructor validation" begin
@@ -153,22 +163,38 @@ end
 
 @testitem "Allocation-free, type-stable and thread-safe" setup = [Oracle] begin
     using JET, StaticArrays
+    using Random: shuffle
     C, S = Oracle.random_coefficients(13)
     x = SA[1.1, -0.3, 0.7]
     for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
-        e = kind(normalization, C, S)
+        e = @inferred kind(normalization, C, S)
         gradient(e, x)
         @test (@allocated gradient(e, x)) == 0
         @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, x)
         @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
     end
 
-    # concurrent table growth: every task sees a complete table
-    Ce, Se = Oracle.random_coefficients(200)
-    big_e = Irregular(Schmidt, Ce, Se)
-    ref = [gradient(Irregular(Schmidt, Ce, Se; degree = n), x) for n in 150:200]
-    res = fetch.([Threads.@spawn gradient(Irregular(Schmidt, Ce, Se; degree = n), x) for n in 150:200])
-    @test res == ref
+    # concurrent growth of a fresh table, against the same kernel on a separate, settled table
+    # (bitwise: on-demand constants take another code path, whose muladd contraction may differ)
+    struct Racing <: SolidHarmonicExpansions.Normalization end
+    const builds = Threads.Atomic{Int}(0)
+    function SolidHarmonicExpansions.recurrence(::Racing, T, n, m)
+        if n == 1
+            Threads.atomic_add!(builds, 1)
+            yield()  # let other callers encounter the cold cache even on one thread
+        end
+        return SolidHarmonicExpansions.recurrence(FullyNormalized, T, n, m)
+    end
+    SolidHarmonicExpansions.sectoral(::Racing, T, m) = SolidHarmonicExpansions.sectoral(FullyNormalized, T, m)
+    SolidHarmonicExpansions.recurrence_cache(::Racing) = RACING_CACHE
+    RACING_CACHE = SolidHarmonicExpansions.RecurrenceCache(Racing())
+    Ce, Se = Oracle.random_coefficients(300)
+    builds[] = 0
+    degrees = shuffle(20:300)
+    res = fetch.([Threads.@spawn gradient(Irregular(Racing(), Ce, Se; degree = n), x) for n in degrees])
+    @test res == [gradient(Irregular(FullyNormalized, Ce, Se; degree = n), x) for n in degrees]
+    # each build at least doubles the degree from 16, so duplicate builds would exceed 16 → 32 → … → 512
+    @test builds[] <= 5
 end
 
 @testitem "Extended range near the poles and at extreme radii" setup = [Oracle] begin
@@ -185,6 +211,30 @@ end
         ref = Irregular(FullyNormalized, C, S; order)
         @test gradient(polar, x) ≈ gradient(ref, big.(x)) rtol = 1.0e-14
     end
+    # an isolated harmonic where it first becomes significant, m ≈ N sin θ
+    θ = 0.4
+    x = [sin(θ), 0.0, cos(θ)]
+    C = zeros(N + 1, N + 1)
+    S = zero(C)
+    C[end, round(Int, N * sin(θ)) + 1] = 1
+    # Rodrigues' alternating sum loses many bits at high degree.
+    function reference(kind, C, S, x)
+        setprecision(4096) do
+            ForwardDiff.gradient(y -> Oracle.potential(kind, FullyNormalized, C, S, y), big.(x))
+        end
+    end
+    for kind in (Irregular, Regular)
+        e = kind(FullyNormalized, C, S)
+        @test gradient(e, x) ≈ reference(kind, C, S, x) rtol = 2N * eps()  # ~N eps: recurrence rounding
+        # Float32 runs in Float64
+        x32 = Float32.(x)
+        e32 = kind(FullyNormalized, Float32.(C), Float32.(S))
+        @test gradient(e32, x32) ≈ reference(kind, C, S, x32) rtol = 1.0e-6
+    end
+    # zonal models keep the full radial range: (1/0.945)³⁰⁰¹ and 1.06³⁰⁰⁰ ≈ 2²⁴⁵
+    C = zeros(3001, 1); C[1] = 1
+    @test value_and_gradient(Regular(FullyNormalized, C, zero(C)), [0.0, 0.0, 1.06]) == (1.0, zeros(3))
+    @test gradient(Irregular(FullyNormalized, C, zero(C)), [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
     # low degree keeps the full exponent range: deep downward continuation, regular far out
     C, S = Oracle.random_coefficients(100; rng_seed = 0)
     for (kind, x) in ((Irregular, [0.05, 0.1, -0.08]), (Regular, [4.0, -6.0, 3.0]))

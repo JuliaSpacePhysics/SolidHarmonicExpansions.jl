@@ -7,18 +7,21 @@
 # Each column is one serial recurrence, so columns are processed in pairs to overlap latency;
 # column loops stay out of line, which keeps the driver from crowding their registers.
 
-# Precision of recurrence constants: that of the position and coefficients, without units
-# (`one` strips them). Other number types (e.g. dual numbers) take Float64 constants.
+# Working arithmetic: the promoted unitless type of positions and coefficients (`one` strips
+# units), except that narrow IEEE floats run and return in Float64 (their exponent range
+# cannot hold high-degree terms and scalar Float64 is no slower). Recurrence constants
+# use the working precision; other number types (e.g. dual numbers) take Float64 constants.
+_working(::Type{T}) where {T <: Union{Float16, Float32}} = Float64
+_working(::Type{T}) where {T} = T
 _constant_type(::Type{T}) where {T <: AbstractFloat} = T
 _constant_type(::Type) = Float64
-_constant_type(T, C, S) = promote_type(
-    _constant_type(T), _constant_type(typeof(float(one(eltype(C))))), _constant_type(typeof(float(one(eltype(S)))))
-)
 
-@inline function _evaluate(e::SolidHarmonicExpansion, x, y, z)
+@inline function _evaluate(e::SolidHarmonicExpansion, ξ₁, ξ₂, ξ₃)
     (; normalization, C, S, degree, order) = e
-    K = _constant_type(typeof(x), C, S)
+    W = _working(promote_type(map(x -> typeof(float(one(x))), (ξ₁, ξ₂, ξ₃, zero(eltype(C)), zero(eltype(S))))...))
+    K = _constant_type(W)
     tab = _table(normalization, K, degree)
+    x, y, z = convert(W, ξ₁), convert(W, ξ₂), convert(W, ξ₃)
     return _evaluate(_geometry(e, x, y, z), normalization, tab, K, C, S, degree, order)
 end
 
@@ -65,11 +68,9 @@ end
 
 @inline _ζ(g::_IrregularGeometry) = (g.s, g.t)
 @inline _ζ(g::_RegularGeometry) = (g.x, g.y)
-# Factor taking the sectoral radial term from order m - 1 to m, besides σₘ
+# The radial factor for n = m is wᵐ⁺¹ (irregular) or 1 (regular).
 @inline _sectoral_step(g::_IrregularGeometry) = g.w
 @inline _sectoral_step(g::_RegularGeometry) = one(g.q)
-@inline _seed(g::_IrregularGeometry) = g.w
-@inline _seed(g::_RegularGeometry) = one(g.q)
 
 # Column state: radial recurrence values at n and n - 1, then sums (Gc, Gs, Ac, As, Zc, Zs).
 @inline function _column_init(::_IrregularGeometry, C, S, m, Bmm)
@@ -148,21 +149,25 @@ end
 
 # Extended range. Āₙᵐ (sin-free) overflows near the poles at high order while ζᵐ ~ sinᵐθ
 # underflows, although their product P̄ₙᵐ is moderate. So ζᵐ is carried as a mantissa
-# (E, F) times 2ᵏ, renormalized when small, and each column's seed carries 2^-k: column
+# (E, F) times 2ᵏ, renormalized when small, and each column's seed carries the 2ᵏ: column
 # values then track P̄ₙᵐ rather than Āₙᵐ. A fixed boost 2ᵀ keeps seeds of columns that
 # only become significant at high degree from underflowing; it is removed at the end.
 # All factors are powers of two, so no rounding is introduced.
 #
-# The boost matters only when the smallest significant sectoral term, ~2^(-0.53 N) (sinᵐθ at
-# sin θ ≈ m / N, minimized at m = N / e), nears the bottom of the exponent range, so it grows
-# with the degree and is absent at low degree, keeping the full range for large or small r.
+# The boost matters only when the smallest significant sectoral term nears the bottom of the
+# exponent range. Order m first matters at sin θ ≈ m / N, where sinᵐθ ≈ (m / N)ᵐ: over m ≤ M
+# that is 2^-b with b = M log₂(N / M), or N / (e ln 2) once M ≥ N / e. Low orders (and zonal
+# models) get no boost, keeping the full range for deep downward continuation or large r.
 # Column values reach 2ᵀ / τ times P̄ₙᵐ (D values n² more), so T stays well below floatmax.
-@inline function _range(::Type{K}, N) where {K <: Base.IEEEFloat}
+@inline function _range(::Type{K}, N, M) where {K <: Base.IEEEFloat}
     e = exponent(floatmax(K))
-    T = clamp(cld(3N, 5) - e + 32, 0, 3e ÷ 4)
-    return ldexp(one(K), T), ldexp(one(K), -T), ldexp(one(K), -(e ÷ 16))
+    τ = ldexp(one(K), -(e ÷ 16))
+    N <= (e - 32) * ℯ * log(2) && return one(K), one(K), τ  # b ≤ N / (e ln 2): no boost
+    b = M == 0 ? 0.0 : 3M >= N ? N / (ℯ * log(2)) : M * log2(N / M)
+    T = clamp(ceil(Int, b) - e + 32, 0, 3e ÷ 4)
+    return ldexp(one(K), T), ldexp(one(K), -T), τ
 end
-@inline _range(::Type, N) = (true, true, false)  # wide exponent range: never rescale
+@inline _range(::Type, N, M) = (true, true, false)  # wide exponent range: never rescale
 
 # Column frame: ζᵐ and ζᵐ⁻¹ as mantissas sharing one exponent, and the scaled seed.
 @inline function _advance((E, F, _, _, seed), s, t, factor)
@@ -170,9 +175,10 @@ end
     return (E′, F′, E, F, seed * factor)
 end
 
-# Moves a factor τ from the mantissas to the seed when ζᵐ is small. Decided one column
-# early (from the previous frame) so the test is off the seeds' critical path; the
-# mantissa then dips at most a factor sin²θ below τ.
+# Moves a factor τ from the mantissas to the seed when ζᵐ is small, at most once per pair.
+# Decided from the previous frame so the test is off the seeds' critical path. Where ζ
+# shrinks faster than that (sin²θ < τ, within ~1e-9 rad of the axis), the orders it drops
+# are negligible and the seeds still shrink faster than Āₙᵐ grows.
 @inline function _rescale((E, F, E₋, F₋, seed), small, τ)
     a, b = ifelse(small, inv(τ), one(τ)), ifelse(small, τ, one(τ))
     return (E * a, F * a, E₋ * a, F₋ * a, seed * b)
@@ -184,8 +190,8 @@ end
 @inline function _evaluate(g, norm, tab, ::Type{K}, C, S, N, M) where {K}
     s, t = _ζ(g)
     h = _sectoral_step(g)
-    up, down, τ = _range(K, N)
-    f₀ = (one(s), zero(s), zero(s), zero(s), _seed(g) * up)
+    up, down, τ = _range(K, N, M)
+    f₀ = (one(s), zero(s), zero(s), zero(s), h * up)
     o = f₀[5] * (zero(eltype(C)) + zero(eltype(S)))
     acc = (o, o, o, o, o)
     m = 0
