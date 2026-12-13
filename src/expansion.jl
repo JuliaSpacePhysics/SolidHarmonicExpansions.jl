@@ -16,6 +16,8 @@ struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA
         order >= 0 || throw(ArgumentError("order must be non-negative, got $order"))
         radius > zero(radius) || throw(ArgumentError("radius must be positive, got $radius"))
         order = min(order, degree)
+        eltype(C) <: Number && eltype(S) <: Number ||
+            throw(ArgumentError("coefficient element types must be numbers, got $(eltype(C)) and $(eltype(S))"))
         _check_coefficients(C, degree, order)
         order > 0 && _check_coefficients(S, degree, order)
         return new{K, typeof(normalization), typeof(C), typeof(S), typeof(radius), typeof(scale)}(
@@ -31,15 +33,20 @@ const Regular = SolidHarmonicExpansion{_Regular}
     Irregular(normalization, C, S; radius = 1, scale = 1, degree, order)
     Regular(normalization, C, S; radius = 1, scale = 1, degree, order)
 
-The expansion retains `C` and `S`. Pack vector coefficients in `(n, m)` order
-`(0,0), (1,0), (1,1), (2,0), …`.
+The expansion uses `C` and `S` by reference. By default, `degree` and `order`
+span `C`, with `order` capped at `degree`.
 
-By default, `degree` and `order` cover `C`, with `order` capped at `degree`.
+Pack coefficient vectors in `(n, m)` order `(0,0), (1,0), (1,1), (2,0), …`.
+Specify `degree` if the length of `C` is not triangular.
 """
 (Irregular, Regular)
 
 _max_degree(C::AbstractMatrix) = size(C, 1) - 1
-_max_degree(C::AbstractVector) = (isqrt(8 * length(C) + 1) - 3) ÷ 2
+function _max_degree(C::AbstractVector)
+    N = (isqrt(8 * length(C) + 1) - 3) ÷ 2
+    _tri(N, N) == length(C) || throw(ArgumentError("packed coefficient vector of length $(length(C)) is not triangular; pass `degree`"))
+    return N
+end
 _max_degree(C::AbstractArray) = throw(ArgumentError("coefficients must be a matrix or a packed vector"))
 
 _check_coefficients(C::AbstractMatrix, N, M) =

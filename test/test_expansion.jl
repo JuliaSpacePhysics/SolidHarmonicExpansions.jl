@@ -158,6 +158,13 @@ end
     @test_throws DimensionMismatch Irregular(Schmidt, C, zeros(4, 2))
     @test_throws DimensionMismatch Irregular(Schmidt, zeros(5), zeros(5); degree = 2)
     @test_throws ArgumentError Irregular(Schmidt, C, C; radius = 0)
+    # packed vectors: degree inferred only from triangular lengths
+    @test_throws ArgumentError Irregular(Schmidt, zeros(104), zeros(104))
+    @test Irregular(Schmidt, zeros(104), zeros(104); degree = 12).degree == 12
+    @test_throws ArgumentError Irregular(Schmidt, [1.0], [])
+    zonal = [1.0; 0.5; 0.25;;]
+    ez = Irregular(Schmidt, zonal, zeros(0, 0))
+    @test ez([0.0, 0.0, 2.0]) ≈ 1 / 2 + 0.5 / 4 + 0.25 / 8
     @test_throws DimensionMismatch gradient(Irregular(Schmidt, C, C), [1.0, 2.0])
 end
 
