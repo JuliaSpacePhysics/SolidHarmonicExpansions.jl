@@ -1,5 +1,6 @@
 abstract type SolidHarmonicKind end
 struct _Irregular <: SolidHarmonicKind end
+struct _Regular <: SolidHarmonicKind end
 
 """Normalization of the associated Legendre functions `P̄ₙᵐ`"""
 abstract type Normalization end

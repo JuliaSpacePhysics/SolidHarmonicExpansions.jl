@@ -1,7 +1,7 @@
 # Independent reference: closed-form associated Legendre functions in BigFloat, spherical
 # angles from atan, no recurrences. Valid away from the polar axis.
 @testmodule Oracle begin
-    using SolidHarmonicExpansions: Irregular, Schmidt, FullyNormalized
+    using SolidHarmonicExpansions: Irregular, Regular, Schmidt, FullyNormalized
 
     # Pₙᵐ(x) without Condon–Shortley phase, from Rodrigues' formula expanded in powers of x.
     function legendre(n, m, x)
@@ -18,6 +18,7 @@
     normalization(::typeof(Schmidt), n, m) = m == 0 ? big(1) : sqrt(2 * factorial(big(n - m)) / factorial(big(n + m)))
     normalization(::typeof(FullyNormalized), n, m) = sqrt(big(2n + 1)) * normalization(Schmidt, n, m)
     radial(::Type{Irregular}, ρ, n) = ρ^-(n + 1)
+    radial(::Type{Regular}, ρ, n) = ρ^n
 
     function potential(kind, norm, C, S, x; radius = 1, scale = 1, degree = size(C, 1) - 1, order = degree)
         r = sqrt(sum(abs2, x))

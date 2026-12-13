@@ -6,6 +6,8 @@
             (Irregular, Schmidt, 6371.2 .* [-0.2, 0.9, -1.7], (; radius = 6371.2, scale = 6371.2)),
             (Irregular, Schmidt, [0.6, 0.7, -0.9], (; degree = 5, order = 2)),
             (Irregular, FullyNormalized, [0.7, -1.1, 0.4], (;)),
+            (Regular, Schmidt, [0.6, -0.8, 1.0], (; radius = 2.0, scale = 3.0)),
+            (Regular, FullyNormalized, [-0.2, 0.1, -1.8], (; radius = 2.0, scale = 3.0)),
         )
         e = kind(normalization, C, S; options...)
         f(y) = Oracle.potential(kind, normalization, C, S, y; options...)
@@ -13,6 +15,18 @@
         @test V ≈ f(big.(x)) rtol = 1.0e-13
         @test ∇V ≈ ForwardDiff.gradient(f, big.(x)) rtol = 1.0e-13
     end
+end
+
+@testitem "Regular: uniform field and smooth origin" setup = [Oracle] begin
+    using ForwardDiff
+    C, S = Oracle.random_coefficients(9)
+    # degree 1 is a uniform field: ∇V = (C₁₁, S₁₁, C₁₀), also at the origin
+    e = Regular(Schmidt, C, S; degree = 1)
+    for x in ([0.0, 0.0, 0.0], [0.4, -2.0, 7.0])
+        @test gradient(e, x) ≈ [C[2, 2], S[2, 2], C[2, 1]] rtol = 1.0e-15
+    end
+    e = Regular(Schmidt, C, S)
+    @test all(isfinite, ForwardDiff.jacobian(y -> gradient(e, y), zeros(3)))
 end
 
 @testitem "Irregular: dipole and monopole" begin
@@ -42,6 +56,7 @@ end
     C, S = Oracle.random_coefficients(13)
     for (e, points) in (
             (Irregular(Schmidt, C, S), ([1.3, -0.4, 0.8], [0.0, 0.0, 1.2], [0.0, 0.0, -2.0])),
+            (Regular(FullyNormalized, C, S), ([0.3, -0.4, 0.5], [0.0, 0.0, 0.7])),
         )
         hessian(x) = ForwardDiff.jacobian(y -> gradient(e, y), x)
         for x in points
@@ -102,12 +117,14 @@ end
 @testitem "Allocation-free, type-stable and thread-safe" setup = [Oracle] begin
     using JET, StaticArrays
     C, S = Oracle.random_coefficients(13)
-    e = Irregular(Schmidt, C, S)
     x = SA[1.1, -0.3, 0.7]
-    gradient(e, x)
-    @test (@allocated gradient(e, x)) == 0
-    @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, x)
-    @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
+    for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
+        e = kind(normalization, C, S)
+        gradient(e, x)
+        @test (@allocated gradient(e, x)) == 0
+        @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, x)
+        @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
+    end
 
     # concurrent table growth: every task sees a complete table
     Ce, Se = Oracle.random_coefficients(200)

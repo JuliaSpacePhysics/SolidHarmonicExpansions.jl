@@ -1,17 +1,3 @@
-"""
-    SolidHarmonicExpansion
-
-Construct an expansion with [`Irregular`](@ref). Call `e(x)` to evaluate the scalar potential
-
-    V(x) = scale * Σₙ₌₀ᴺ Σₘ₌₀^min(n, M) fₙ(r / radius) P̄ₙᵐ(cos θ) (Cₙₘ cos mφ + Sₙₘ sin mφ)
-
-with `N = degree`, `M = order` and normalization [`Schmidt`](@ref).
-
-`C` and `S` are either matrices indexed `[n + 1, m + 1]` (relative to their first index) or
-vectors packed `n (n + 1) / 2 + m + 1`.
-The default degree and order cover `C`, with order capped at the degree.
-See [`gradient`](@ref) and [`value_and_gradient`](@ref) for derivatives.
-"""
 struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA, R, A}
     normalization::N
     C::CA
@@ -38,14 +24,19 @@ struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA
     end
 end
 
+const Irregular = SolidHarmonicExpansion{_Irregular}
+const Regular = SolidHarmonicExpansion{_Regular}
+
 """
     Irregular(normalization, C, S; radius = 1, scale = 1, degree, order)
+    Regular(normalization, C, S; radius = 1, scale = 1, degree, order)
 
-Irregular solid harmonics `(a/r)^(n+1) Pₙᵐ(cos θ) {cos, sin}(mφ)`: potentials of internal
-sources (planetary main and crustal fields, gravity), valid outside a sphere centered
-at the origin enclosing all sources. Singular at the origin.
+The expansion retains `C` and `S`. Pack vector coefficients in `(n, m)` order
+`(0,0), (1,0), (1,1), (2,0), …`.
+
+By default, `degree` and `order` cover `C`, with `order` capped at `degree`.
 """
-const Irregular = SolidHarmonicExpansion{_Irregular}
+(Irregular, Regular)
 
 _max_degree(C::AbstractMatrix) = size(C, 1) - 1
 _max_degree(C::AbstractVector) = (isqrt(8 * length(C) + 1) - 3) ÷ 2
@@ -66,7 +57,7 @@ Base.@propagate_inbounds _coef(C::AbstractVector, n, m) = C[firstindex(C) + _tri
 Base.summary(io::IO, e::SolidHarmonicExpansion) = show(io, e)
 
 function Base.show(io::IO, e::SolidHarmonicExpansion)
-    print(io, "Irregular", "(", e.normalization, "; degree = ", e.degree, ", order = ", e.order)
+    print(io, e isa Irregular ? "Irregular" : "Regular", "(", e.normalization, "; degree = ", e.degree, ", order = ", e.order)
     isone(e.radius) || print(io, ", radius = ", e.radius)
     isone(e.scale) || print(io, ", scale = ", e.scale)
     return print(io, ")")

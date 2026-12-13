@@ -66,5 +66,53 @@ end
     return gc, gs, lc, ls, dc, ds
 end
 
+# Regular: everything is a polynomial in x, y, z. Rₙ = rⁿ⁻ᵐ Āₙᵐ(z / r) is a polynomial in
+# z and q = r², and (x + iy)ᵐ carries the order, so with Rᶻ = ∂R/∂z, Rᵠ = ∂R/∂q,
+#   Rₙ = α z Rₙ₋₁ - γ q Rₙ₋₂,
+#   Rᶻₙ = α (Rₙ₋₁ + z Rᶻₙ₋₁) - γ q Rᶻₙ₋₂,
+#   Rᵠₙ = α z Rᵠₙ₋₁ - γ (Rₙ₋₂ + q Rᵠₙ₋₂),
+# and ∇(R Y) = (2 Rᵠ x, 2 Rᵠ y, 2 Rᵠ z + Rᶻ) Y + R ∇Y. No division, so the origin is regular too.
+@inline function _evaluate(::Regular, norm, tab, ::Type{K}, C, S, x, y, z, N, M) where {K}
+    q = muladd(x, x, muladd(y, y, z * z))
+    Amm = one(q)
+    V, _, P, _, Z, _ = _regular_column(norm, tab, K, C, S, 0, N, Amm, z, q)
+    Sₓ = Sᵧ = zero(V)
+    E, F = one(x), zero(x)  # Re, Im of (x + iy)ᵐ
+    for m in 1:M
+        E₋, F₋ = E, F
+        E, F = muladd(E₋, x, -F₋ * y), muladd(F₋, x, E₋ * y)
+        Amm *= _sectoral(tab, norm, K, m)
+        gc, gs, pc, ps, zc, zs = _regular_column(norm, tab, K, C, S, m, N, Amm, z, q)
+        V = muladd(E, gc, muladd(F, gs, V))
+        P = muladd(E, pc, muladd(F, ps, P))
+        Z = muladd(E, zc, muladd(F, zs, Z))
+        Sₓ = muladd(m, muladd(E₋, gc, F₋ * gs), Sₓ)
+        Sᵧ = muladd(m, muladd(E₋, gs, -F₋ * gc), Sᵧ)
+    end
+    P2 = 2P
+    return V, SVector(muladd(P2, x, Sₓ), muladd(P2, y, Sᵧ), muladd(P2, z, Z))
+end
+
+# Column sums over n at fixed m of (C, S) × (R, Rᵠ, Rᶻ).
+@inline function _regular_column(norm, tab, ::Type{K}, C, S, m, N, Amm, z, q) where {K}
+    R₋, R = zero(Amm), Amm
+    Z₋ = Z = Q₋ = Q = zero(Amm)
+    c, d = @inbounds _coef(C, m, m), _sine(S, m, m)
+    gc, gs = c * R, d * R
+    pc = ps = zc = zs = zero(gc)
+    @inbounds for n in (m + 1):N
+        α, γ = _recurrence(tab, norm, K, n, m)
+        αz, γq = α * z, γ * q
+        R, R₋, Z, Z₋, Q, Q₋ = muladd(αz, R, -γq * R₋), R,
+            muladd(α, R, muladd(αz, Z, -γq * Z₋)), Z,
+            muladd(αz, Q, -γ * muladd(q, Q₋, R₋)), Q
+        c, d = _coef(C, n, m), _sine(S, n, m)
+        gc, gs = muladd(c, R, gc), muladd(d, R, gs)
+        pc, ps = muladd(c, Q, pc), muladd(d, Q, ps)
+        zc, zs = muladd(c, Z, zc), muladd(d, Z, zs)
+    end
+    return gc, gs, pc, ps, zc, zs
+end
+
 # Sₙ₀ is never read: zonal columns may hold anything there.
 Base.@propagate_inbounds _sine(S, n, m) = m == 0 ? zero(eltype(S)) : _coef(S, n, m)
