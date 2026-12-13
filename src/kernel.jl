@@ -6,11 +6,13 @@
 # coefficient sums ("column sums"), so no basis is stored and the cost is O(N M) per point.
 # Each column is one serial recurrence, so columns are processed in pairs to overlap latency.
 
-# Precision of recurrence constants: that of the position and coefficients. Non-float
-# position types (e.g. dual numbers) take Float64 constants.
+# Precision of recurrence constants: that of the position and coefficients, without units
+# (`one` strips them). Other number types (e.g. dual numbers) take Float64 constants.
 _constant_type(::Type{T}) where {T <: AbstractFloat} = T
 _constant_type(::Type) = Float64
-_constant_type(T, C, S) = promote_type(_constant_type(T), float(eltype(C)), float(eltype(S)))
+_constant_type(T, C, S) = promote_type(
+    _constant_type(T), _constant_type(typeof(float(one(eltype(C))))), _constant_type(typeof(float(one(eltype(S)))))
+)
 
 @inline function _evaluate(e::SolidHarmonicExpansion, x, y, z)
     (; normalization, C, S, degree, order) = e
@@ -148,7 +150,7 @@ end
     h = _sectoral_step(g)
     seed = _seed(g)
     E, F, E₋, F₋ = one(s), zero(s), zero(s), zero(s)
-    o = zero(promote_type(typeof(seed), eltype(C), eltype(S)))
+    o = seed * (zero(eltype(C)) + zero(eltype(S)))
     acc = (o, o, o, o, o)
     m = 0
     while m < M

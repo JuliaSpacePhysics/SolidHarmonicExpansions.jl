@@ -28,12 +28,12 @@ Radius `r`, colatitude `θ` and east longitude `φ` (angles in radians).
 Gradient components are ordered outward, south, east. At either pole,
 `φ` sets the orientation of the tangent basis.
 """
-struct SphericalPoint{T <: Real}
-    r::T
+struct SphericalPoint{R, T <: Real}
+    r::R
     θ::T
     φ::T
 end
-SphericalPoint(r, θ, φ) = SphericalPoint(promote(float(r), float(θ), float(φ))...)
+SphericalPoint(r, θ, φ) = SphericalPoint(r, promote(float(θ), float(φ))...)
 
 @inline function value_and_gradient(e::SolidHarmonicExpansion, p::SphericalPoint)
     sinθ, cosθ = sincos(p.θ)

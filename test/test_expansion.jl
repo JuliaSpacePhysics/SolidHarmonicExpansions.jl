@@ -127,6 +127,20 @@ end
     end
 end
 
+@testitem "Units" setup = [Oracle] begin
+    using Unitful
+    C, S = Oracle.random_coefficients(5)
+    e = Irregular(Schmidt, C, S; radius = 6371.2, scale = 6371.2)
+    eu = Irregular(Schmidt, C .* u"nT", S .* u"nT"; radius = 6371.2u"km", scale = 6371.2u"km")
+    x = [7000.0, -2000.0, 3000.0]
+    V, ∇V = value_and_gradient(eu, x .* u"km")
+    @test V ≈ e(x) * u"nT*km"
+    @test ∇V ≈ gradient(e, x) .* u"nT"
+    r = sqrt(sum(abs2, x))
+    @test gradient(eu, SphericalPoint(r * u"km", acos(x[3] / r), atan(x[2], x[1]))) ≈
+        gradient(e, SphericalPoint(r, acos(x[3] / r), atan(x[2], x[1]))) .* u"nT"
+end
+
 @testitem "Constructor validation" begin
     C = zeros(4, 4)
     @test Irregular(Schmidt, C, C; order = 9).order == 3
