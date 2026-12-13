@@ -33,11 +33,17 @@ const Regular = SolidHarmonicExpansion{_Regular}
     Irregular(normalization, C, S; radius = 1, scale = 1, degree, order)
     Regular(normalization, C, S; radius = 1, scale = 1, degree, order)
 
-The expansion uses `C` and `S` by reference. By default, `degree` and `order`
-span `C`, with `order` capped at `degree`.
+Use `Irregular` for terms proportional to `(radius/r)^(n+1)` and `Regular`
+for `(r/radius)^n`. Call `e(x)` for the potential or [`value_and_gradient`](@ref)
+for both the potential and its gradient. `scale` multiplies the potential.
 
-Pack coefficient vectors in `(n, m)` order `(0,0), (1,0), (1,1), (2,0), …`.
-Specify `degree` if the length of `C` is not triangular.
+The expansion retains references to the cosine and sine coefficients `C` and `S`.
+Keep their sizes fixed. The sine coefficients at order zero are ignored.
+
+For matrices, rows start at degree zero and columns at order zero. Pack vectors
+in `(n, m)` order `(0,0), (1,0), (1,1), (2,0), …`. By default, `degree` and
+`order` span `C`, with `order` capped at `degree`. Specify `degree` if the length
+of a packed `C` is not triangular.
 """
 (Irregular, Regular)
 

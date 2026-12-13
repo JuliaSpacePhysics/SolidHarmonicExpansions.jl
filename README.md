@@ -1,7 +1,70 @@
 # SolidHarmonicExpansions.jl
 
-Fast pointwise evaluation of real solid harmonic expansions — potential fields of the form
+Evaluate real [solid harmonic](https://en.wikipedia.org/wiki/Solid_harmonics) expansions and their gradients for gravity, magnetic fields, and other multipole models.
 
-$$V(\mathbf{x}) = A \sum_{n=0}^{N} \sum_{m=0}^{\min(n, M)} f_n(r/a)\, \bar P_n^m(\cos\theta)\,(C_{nm}\cos m\phi + S_{nm}\sin m\phi)$$
+```math
+V(r,\theta,\phi) = A \sum_{n=0}^{N} \sum_{m=0}^{\min(n,M)}
+f_n(r/a)\,\bar P_n^m(\cos\theta)\,
+\bigl(C_{nm}\cos m\phi + S_{nm}\sin m\phi\bigr)
+```
 
-and their gradients, as used for planetary magnetic fields (IGRF, planetary main and crustal fields), gravity fields and multipole potentials.
+The reference radius $a$ (`radius`) and overall factor $A$ (`scale`) both default to 1.
+The choice of expansion sets the radial dependence.
+
+| Expansion | $f_n(r/a)$ | Where to evaluate |
+|---|---|---|
+| `Irregular` | $(a/r)^{n+1}$ | Outside a sphere enclosing all sources |
+| `Regular` | $(r/a)^n$ | Inside a source-free sphere |
+
+## Evaluating a potential and its gradient
+
+Compute Earth's gravitational potential and acceleration in the equatorial plane,
+7000 km from the center, using the monopole and the $J_2$ correction for oblateness.
+
+```julia
+using SolidHarmonicExpansions
+
+a = 6378136.3        # reference radius in m
+GM = 3.986004415e14  # m³/s²
+J₂ = 1.08263e-3
+
+C = [1.0; 0.0; -J₂;;]  # degrees 0, 1, 2 in a single column (order 0)
+earth = Irregular(Schmidt, C, zero(C); radius = a, scale = GM / a)
+
+x = [7.0e6, 0.0, 0.0]  # m
+V, acceleration = value_and_gradient(earth, x)  # m²/s², m/s²
+```
+
+Use `earth(x)` for the potential alone or `gradient(earth, x)` for acceleration.
+Broadcast for a series of positions.
+
+```julia
+positions = [x, [0.0, 7.0e6, 0.0], [-7.0e6, 0.0, 0.0]]
+accelerations = gradient.(earth, positions)
+```
+
+For local gradient components, see `?SphericalPoint` in the Julia REPL.
+
+## Using your own coefficients
+
+Match the normalization of your coefficients (`Schmidt` or `FullyNormalized`).
+Both conventions omit the Condon–Shortley phase.
+In the cosine and sine matrices `C` and `S`, store degree `n` and order `m` at
+`[n + 1, m + 1]`. Include the degree-zero row; its term `C[1, 1]` is always evaluated, so set it to zero for models without one.
+
+For IGRF, the magnetic field is $\mathbf{B} = -\nabla V$. With Schmidt semi-normalized
+Gauss coefficients `g` and `h` in nT, set both `radius` and `scale` to the reference radius.
+
+```julia
+a = 6371.2  # km
+igrf = Irregular(Schmidt, g, h; radius = a, scale = a)
+B = -gradient(igrf, [7000.0, 0.0, 1000.0])  # nT
+```
+
+## Related tools
+
+- [SatelliteToolboxGravityModels.jl](https://github.com/JuliaSpace/SatelliteToolboxGravityModels.jl) reads ICGEM gravity models.
+- [SatelliteToolboxGeomagneticField.jl](https://github.com/JuliaSpace/SatelliteToolboxGeomagneticField.jl) evaluates IGRF.
+- [SpheriCart.jl](https://github.com/ACEsuit/SpheriCart.jl) evaluates individual regular solid harmonics in Cartesian coordinates.
+- [SHTOOLS](https://shtools.github.io/SHTOOLS/) supports spherical harmonic analysis and synthesis.
+- [GeographicLib `SphericalHarmonic`](https://github.com/geographiclib/geographiclib/blob/main/include/GeographicLib/SphericalHarmonic.hpp) evaluates solid harmonic expansions in C++ using Clenshaw summation.
