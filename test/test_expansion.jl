@@ -120,17 +120,18 @@ end
 @testitem "Coefficient layouts and element types" setup = [Oracle] begin
     using ForwardDiff, StaticArrays
     C, S = Oracle.random_coefficients(6)
-    pack(A) = [A[n + 1, m + 1] for n in 0:6 for m in 0:n]
     e = Irregular(Schmidt, C, S)
-    ep = Irregular(Schmidt, pack(C), pack(S))
     x = SA[0.4, -1.1, 0.5]
-    @test value_and_gradient(ep, x) == value_and_gradient(e, x)
     @test value_and_gradient(e, (0.4, -1.1, 0.5)) == value_and_gradient(e, x)
 
     # Rectangular coefficients as supplied by low-order planetary models.
     narrow = Irregular(Schmidt, C[:, 1:2], S[:, 1:2])
     truncated = Irregular(Schmidt, C, S; order = 1)
     @test value_and_gradient(narrow, x) == value_and_gradient(truncated, x)
+
+    # Zonal models from vectors.
+    zonal = Irregular(Schmidt, C[:, 1])
+    @test value_and_gradient(zonal, x) == value_and_gradient(Irregular(Schmidt, C, S; order = 0), x)
 
     # Sₙ₀ is never read
     S′ = copy(S); S′[:, 1] .= NaN
@@ -160,19 +161,21 @@ end
     r = sqrt(sum(abs2, x))
     @test gradient(eu, SphericalPoint(r * u"km", acos(x[3] / r), atan(x[2], x[1]))) ≈
         gradient(e, SphericalPoint(r, acos(x[3] / r), atan(x[2], x[1]))) .* u"nT"
+    @test gradient(Irregular(Schmidt, C[:, 1] .* u"nT"; radius = 6371.2u"km", scale = 6371.2u"km"), x .* u"km") ≈
+        gradient(Irregular(Schmidt, C[:, 1]; radius = 6371.2, scale = 6371.2), x) .* u"nT"
     @test_throws MethodError SphericalPoint(1.0, 1.0u"rad", 0.0u"rad")
 end
 
 @testitem "Mixed number types" begin
     using ForwardDiff
     for kind in (Irregular, Regular)
-        e = kind(Schmidt, [0.0, 1.0, 0.0], [0.0, 0.0, 2.0])  # C₁₀ = 1, S₁₁ = 2
+        e = kind(Schmidt, [0.0 0.0; 1.0 0.0], [0.0 0.0; 0.0 2.0])  # C₁₀ = 1, S₁₁ = 2
         @test ForwardDiff.derivative(t -> e((0.0, t, 1.0)), 0.0) ≈ 2
         @test ForwardDiff.derivative(t -> e((0.0, 0.0, t)), 1.0) ≈ (kind === Regular ? 1 : -2)
         @test e((1.0f0, 0.0, 1.0)) ≈ (kind === Regular ? 1 : 1 / sqrt(2)^3)
     end
     # Fit a dipole coefficient from a field sample.
-    field(c) = -gradient(Irregular(Schmidt, [0, c, 0], zeros(3)), (0.0, 0.0, 2.0))[3]
+    field(c) = -gradient(Irregular(Schmidt, [0, c]), (0.0, 0.0, 2.0))[3]
     @test ForwardDiff.derivative(field, 1.0) ≈ 0.25
 end
 
@@ -181,14 +184,10 @@ end
     @test Irregular(Schmidt, C, C; order = 9).order == 3
     @test_throws DimensionMismatch Irregular(Schmidt, C, C; degree = 4)
     @test_throws DimensionMismatch Irregular(Schmidt, C, zeros(4, 2))
-    @test_throws DimensionMismatch Irregular(Schmidt, zeros(5), zeros(5); degree = 2)
+    @test_throws MethodError Irregular(Schmidt, C)
     @test_throws ArgumentError Irregular(Schmidt, C, C; radius = 0)
-    # packed vectors: degree inferred only from triangular lengths
-    @test_throws ArgumentError Irregular(Schmidt, zeros(104), zeros(104))
-    @test Irregular(Schmidt, zeros(104), zeros(104); degree = 12).degree == 12
-    @test_throws ArgumentError Irregular(Schmidt, [1.0], [])
-    zonal = [1.0; 0.5; 0.25;;]
-    ez = Irregular(Schmidt, zonal, zeros(0, 0))
+    @test_throws ArgumentError Irregular(Schmidt, Any[1.0])
+    ez = Irregular(Schmidt, [1.0, 0.5, 0.25])
     @test ez([0.0, 0.0, 2.0]) ≈ 1 / 2 + 0.5 / 4 + 0.25 / 8
     @test_throws DimensionMismatch gradient(Irregular(Schmidt, C, C), [1.0, 2.0])
 end
@@ -268,9 +267,9 @@ end
         @test gradient(e32, x32) ≈ reference(kind, C, S, x32) rtol = 1.0e-6
     end
     # zonal models keep the full radial range: (1/0.945)³⁰⁰¹ and 1.06³⁰⁰⁰ ≈ 2²⁴⁵
-    C = zeros(3001, 1); C[1] = 1
-    @test value_and_gradient(Regular(FullyNormalized, C, zero(C)), [0.0, 0.0, 1.06]) == (1.0, zeros(3))
-    @test gradient(Irregular(FullyNormalized, C, zero(C)), [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
+    C = zeros(3001); C[1] = 1
+    @test value_and_gradient(Regular(FullyNormalized, C), [0.0, 0.0, 1.06]) == (1.0, zeros(3))
+    @test gradient(Irregular(FullyNormalized, C), [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
     # low degree keeps the full exponent range: deep downward continuation, regular far out
     C, S = Oracle.random_coefficients(100; rng_seed = 0)
     for (kind, x) in ((Irregular, [0.05, 0.1, -0.08]), (Regular, [4.0, -6.0, 3.0]))

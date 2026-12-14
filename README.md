@@ -28,8 +28,7 @@ a = 6378136.3        # reference radius in m
 GM = 3.986004415e14  # m³/s²
 J₂ = 1.08263e-3
 
-C = [1.0; 0.0; -J₂;;]  # degrees 0, 1, 2 in a single column (order 0)
-earth = Irregular(Schmidt, C, zero(C); radius = a, scale = GM / a)
+earth = Irregular(Schmidt, [1.0, 0.0, -J₂]; radius = a, scale = GM / a)
 
 x = [7.0e6, 0.0, 0.0]  # m
 V, acceleration = value_and_gradient(earth, x)  # m²/s², m/s²
