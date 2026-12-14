@@ -18,19 +18,25 @@
 # for high degrees, so run and return in Float64. Non-float types (e.g. Dual)
 # use Float64 recurrence constants.
 
-_working(::Type{T}) where {T <: Union{Float16, Float32}} = Float64
-_working(::Type{T}) where {T} = T
+_unitless(::Type{T}) where {T <: AbstractFloat} = T
+_unitless(::Type{T}) where {T} = typeof(one(T))
+_working_type(Ts::Type...) = promote_type(Float64, map(_unitless, Ts)...)
 _constant_type(::Type{T}) where {T <: AbstractFloat} = T
 _constant_type(::Type) = Float64
+
+@noinline function _evaluate_ondemand(g, normalization, ::Type{K}, C, S, N, M) where {K}
+    return _evaluate(g, _OnDemandRecurrences{K, typeof(normalization)}(normalization), K, C, S, N, M)
+end
 
 # `mode` is `identity` for (V, ∇V) or `_Hessian` for (V, ∇V, ∇∇V).
 @inline function _evaluate(e::SolidHarmonicExpansion, (ξ₁, ξ₂, ξ₃), mode)
     (; normalization, C, S, degree, order) = e
-    W = _working(promote_type(map(x -> typeof(float(one(x))), (ξ₁, ξ₂, ξ₃, zero(eltype(C)), zero(eltype(S))))...))
+    W = _working_type(typeof(ξ₁), typeof(ξ₂), typeof(ξ₃), eltype(C), eltype(S))
     K = _constant_type(W)
-    recurrences = _recurrences(normalization, K, degree)
-    x, y, z = convert(W, ξ₁), convert(W, ξ₂), convert(W, ξ₃)
-    return _evaluate(mode(_geometry(e, x, y, z)), recurrences, K, C, S, degree, order)
+    g = mode(_geometry(e, convert(W, ξ₁), convert(W, ξ₂), convert(W, ξ₃)))
+    tab = _cached_table(normalization, K, degree, order)
+    tab === nothing && return _evaluate_ondemand(g, normalization, K, C, S, degree, order)
+    return _evaluate(g, tab, K, C, S, degree, order)
 end
 
 # Radial weights. Each recurrence below differentiates P̄ₙᵐ = α cos θ P̄ₙ₋₁ᵐ - γ P̄ₙ₋₂ᵐ.

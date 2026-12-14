@@ -268,8 +268,12 @@ end
     end
     # zonal models keep the full radial range: (1/0.945)³⁰⁰¹ and 1.06³⁰⁰⁰ ≈ 2²⁴⁵
     C = zeros(3001); C[1] = 1
+    deg_before = (@atomic SolidHarmonicExpansions.FULLY_NORMALIZED_CACHE.table).degree
     @test value_and_gradient(Regular(FullyNormalized, C), [0.0, 0.0, 1.06]) == (1.0, zeros(3))
     @test gradient(Irregular(FullyNormalized, C), [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
+    C3 = zeros(3001, 3); C3[1, 1] = 1
+    @test gradient(Irregular(FullyNormalized, C3, zero(C3)), [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
+    @test (@atomic SolidHarmonicExpansions.FULLY_NORMALIZED_CACHE.table).degree == deg_before
     # low degree keeps the full exponent range: deep downward continuation, regular far out
     C, S = Oracle.random_coefficients(100; rng_seed = 0)
     for (kind, x) in ((Irregular, [0.05, 0.1, -0.08]), (Regular, [4.0, -6.0, 3.0]))

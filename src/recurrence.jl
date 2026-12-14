@@ -17,7 +17,7 @@ mutable struct RecurrenceTable
 end
 
 function RecurrenceTable(norm::Normalization, degree)
-    α = zeros(_pair_offset(degree, cld(degree, 2)))
+    α = Vector{Float64}(undef, _pair_offset(degree, cld(degree, 2)))
     γ = similar(α)
     for m in 0:(degree - 1), n in (m + 1):degree
         i = _recurrence_index(degree, n, m)
@@ -40,11 +40,6 @@ recurrence_cache(::_Schmidt) = SCHMIDT_CACHE
 const FULLY_NORMALIZED_CACHE = RecurrenceCache(FullyNormalized)
 recurrence_cache(::_FullyNormalized) = FULLY_NORMALIZED_CACHE
 
-function recurrence_table(cache::RecurrenceCache, degree)
-    table = @atomic cache.table
-    return table.degree >= degree ? table : _grow!(cache, degree)
-end
-
 @noinline function _grow!(cache, degree)
     # Serialize construction so concurrent first calls share one quadratic allocation.
     Base.@lock cache.growth_lock begin
@@ -60,13 +55,18 @@ struct _OnDemandRecurrences{T, N}
     normalization::N
 end
 
-function _recurrences(norm, ::Type{T}, degree) where {T}
-    cache = recurrence_cache(norm)
-    if T === Float64 && cache !== nothing
-        return recurrence_table(cache, degree)
-    end
-    return _OnDemandRecurrences{T, typeof(norm)}(norm)
+# Don't grow the O(N²) table when only a narrow band of orders is needed.
+_should_cache(degree, order) = degree <= 64 || 8 * order >= degree
+
+_cached_table(::Nothing, degree, order) = nothing
+@inline function _cached_table(cache::RecurrenceCache, degree, order)
+    table = @atomic cache.table
+    table.degree >= degree && return table
+    return _should_cache(degree, order) ? _grow!(cache, degree) : nothing
 end
+
+@inline _cached_table(norm::Normalization, ::Type{T}, degree, order) where {T} =
+    T === Float64 ? _cached_table(recurrence_cache(norm), degree, order) : nothing
 
 function _recurrence(tab::RecurrenceTable, n, m)
     i = _recurrence_index(tab.degree, n, m)
