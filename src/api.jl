@@ -53,22 +53,23 @@ struct SphericalPoint{R, T <: Real}
 end
 SphericalPoint(r, θ::Real, φ::Real) = SphericalPoint(r, promote(float(θ), float(φ))...)
 
-@inline function value_and_gradient(e::SolidHarmonicExpansion, p::SphericalPoint)
-    sinθ, cosθ = sincos(p.θ)
-    sinφ, cosφ = sincos(p.φ)
-    r̂ = SVector(sinθ * cosφ, sinθ * sinφ, cosθ)
-    V, g = value_and_gradient(e, p.r * r̂)
-    gθ = muladd(cosθ, muladd(cosφ, g[1], sinφ * g[2]), -sinθ * g[3])
-    gφ = muladd(-sinφ, g[1], cosφ * g[2])
-    return V, SVector(r̂' * g, gθ, gφ)
-end
-
-@inline function value_gradient_and_hessian(e::SolidHarmonicExpansion, p::SphericalPoint)
+function _spherical_frame(p::SphericalPoint)
     sinθ, cosθ = sincos(p.θ)
     sinφ, cosφ = sincos(p.φ)
     r̂ = SVector(sinθ * cosφ, sinθ * sinφ, cosθ)
     Q = SMatrix{3, 3}(r̂[1], cosθ * cosφ, -sinφ, r̂[2], cosθ * sinφ, cosφ, r̂[3], -sinθ, zero(sinθ))
-    V, g, H = value_gradient_and_hessian(e, p.r * r̂)
+    return p.r * r̂, Q
+end
+
+@inline function value_and_gradient(e::SolidHarmonicExpansion, p::SphericalPoint)
+    x, Q = _spherical_frame(p)
+    V, g = value_and_gradient(e, x)
+    return V, Q * g
+end
+
+@inline function value_gradient_and_hessian(e::SolidHarmonicExpansion, p::SphericalPoint)
+    x, Q = _spherical_frame(p)
+    V, g, H = value_gradient_and_hessian(e, x)
     return V, Q * g, Q * H * Q'
 end
 
