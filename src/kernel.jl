@@ -209,17 +209,15 @@ end
 _initial_accumulators(_, o) = ntuple(_ -> o, Val(5))
 _initial_accumulators(::_Hessian, o) = ntuple(_ -> o, Val(13))
 
-_re(E, F, c, d, acc) = muladd(E, c, muladd(F, d, acc))  # += Re[(c - i d)(E + i F)]
-_im(E, F, c, d, acc) = muladd(E, d, muladd(-F, c, acc))  # += Re[i (c - i d)(E + i F)]
+_re(E, F, c, d) = muladd(E, c, F * d)                  # Re[(c - i d)(E + i F)]
+_im(E, F, c, d) = muladd(E, d, -F * c)                 # Re[i (c - i d)(E + i F)]
+_re(E, F, c, d, acc) = muladd(E, c, muladd(F, d, acc)) # acc + Re[(c - i d)(E + i F)]
 
 function _accumulate((V, A, Z, Sₓ, Sᵧ)::NTuple{5, Any}, (gc, gs, ac, as, zc, zs), m, f)
     E, F, E₋, F₋ = f.ζ
     return (
-        muladd(E, gc, muladd(F, gs, V)),
-        muladd(E, ac, muladd(F, as, A)),
-        muladd(E, zc, muladd(F, zs, Z)),
-        muladd(m, muladd(E₋, gc, F₋ * gs), Sₓ),
-        muladd(m, muladd(E₋, gs, -F₋ * gc), Sᵧ),
+        _re(E, F, gc, gs, V), _re(E, F, ac, as, A), _re(E, F, zc, zs, Z),
+        muladd(m, _re(E₋, F₋, gc, gs), Sₓ), muladd(m, _im(E₋, F₋, gc, gs), Sᵧ),
     )
 end
 
@@ -234,9 +232,9 @@ function _accumulate(
     return (
         _accumulate((V, A, Z, Sₓ, Sᵧ), (gc, gs, ac, as, zc, zs), m, f)...,
         _re(E, F, w₄c, w₄s, W₄), _re(E, F, w₅c, w₅s, W₅),
-        muladd(m, _re(E₋, F₋, ac, as, zero(Aₓ)), Aₓ), muladd(m, _im(E₋, F₋, ac, as, zero(Aᵧ)), Aᵧ),
-        muladd(m, _re(E₋, F₋, zc, zs, zero(Zₓ)), Zₓ), muladd(m, _im(E₋, F₋, zc, zs, zero(Zᵧ)), Zᵧ),
-        muladd(m₂, _re(E₂, F₂, gc, gs, zero(Sₛₛ)), Sₛₛ), muladd(m₂, _im(E₂, F₂, gc, gs, zero(Sₛₜ)), Sₛₜ),
+        muladd(m, _re(E₋, F₋, ac, as), Aₓ), muladd(m, _im(E₋, F₋, ac, as), Aᵧ),
+        muladd(m, _re(E₋, F₋, zc, zs), Zₓ), muladd(m, _im(E₋, F₋, zc, zs), Zᵧ),
+        muladd(m₂, _re(E₂, F₂, gc, gs), Sₛₛ), muladd(m₂, _im(E₂, F₂, gc, gs), Sₛₜ),
     )
 end
 
@@ -334,15 +332,15 @@ end
 function _finish(h::_Hessian{<:_IrregularGeometry}, (V, A, Z, Sₓ, Sᵧ, KD, E, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ))
     g = h.g
     V, ∇V = _finish(g, (V, A, Z, Sₓ, Sᵧ))
-    (; s, t, u, w) = g
-    Ẑ, K̂D, Ê, Ẑₓ, Ẑᵧ = w * Z, w * KD, w * w * E, w * Zₓ, w * Zᵧ
+    (; s, t, u, w, w²) = g
+    Ẑ, K̂D, Ê, Ẑₓ, Ẑᵧ = w * Z, w * KD, w² * E, w * Zₓ, w * Zᵧ
     a₀ = -muladd(u, Ẑ, A)
     bₓ, bᵧ = -muladd(u, Ẑₓ, Aₓ), -muladd(u, Ẑᵧ, Aᵧ)
     # K² = A + 2u Ẑ - 2(s bₓ + t bᵧ) - (1 - u²) Ê from tr(H) = 0.
     a₁ = muladd(u, 2K̂D + 5Ẑ, 3A) - 2 * muladd(s, bₓ, t * bᵧ) + muladd(2u, u, -one(u)) * Ê
     a₂ = -muladd(u, Ê, K̂D + Ẑ)
     H = _symmetric_hessian((s, t, u), a₀, a₁, a₂, (bₓ, bᵧ), (Ẑₓ, Ẑᵧ), Sₛₛ, Sₛₜ)
-    return V, ∇V, (w * w) * H
+    return V, ∇V, w² * H
 end
 
 function _finish(h::_Hessian{<:_RegularGeometry}, (V, A, Z, Sₓ, Sᵧ, W₄, W₅, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ))
