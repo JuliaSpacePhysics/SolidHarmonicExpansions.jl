@@ -46,8 +46,9 @@ const Regular = SolidHarmonicExpansion{_Regular}
     Regular(normalization, C::AbstractVector; radius = 1, scale = 1, degree)
 
 Use `Irregular` for terms proportional to `(radius/r)^(n+1)` and `Regular`
-for `(r/radius)^n`. Call `e(x)` for the potential or [`value_and_gradient`](@ref)
-for both the potential and its gradient. `scale` multiplies the potential.
+for `(r/radius)^n`. Evaluate the potential with `e(x)`, and derivatives with
+[`gradient`](@ref), [`value_and_gradient`](@ref), [`hessian`](@ref), or
+[`value_gradient_and_hessian`](@ref). `scale` multiplies the potential.
 
 The expansion retains references to the cosine and sine coefficients `C` and `S`.
 Rows start at degree zero and columns at order zero; the sine coefficients at
@@ -56,7 +57,7 @@ order zero are ignored.
 Pass a vector `C` for a zonal (`order = 0`) expansion. By default, `degree` and
 `order` span `C`, with `order` capped at `degree`.
 """
-(Irregular, Regular)
+(SolidHarmonicExpansion, Irregular, Regular)
 
 _check_coefficients(C::AbstractMatrix, N, M) =
     checkbounds(Bool, C, firstindex(C, 1) + N, firstindex(C, 2) + M) ||

@@ -44,8 +44,8 @@ accelerations = gradient.(earth, positions)
 
 For local gradient components, see `?SphericalPoint` in the Julia REPL.
 
-For second derivatives, such as the gravity gradient tensor or ∇**B** = -∇∇V, use `hessian(earth, x)`
-or `value_gradient_and_hessian(earth, x)`, several times less than differentiating `gradient` with ForwardDiff.
+For second derivatives, such as the gravity gradient tensor or $\nabla\mathbf{B} = -\nabla\nabla V$, use `hessian(earth, x)`
+or `value_gradient_and_hessian(earth, x)`.
 
 ## Using your own coefficients
 
