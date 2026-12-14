@@ -9,8 +9,8 @@
 #                returns Σₙ (Cₙᵐ G, Sₙᵐ G, Cₙᵐ A, Sₙᵐ A, Cₙᵐ Z, Sₙᵐ Z)ₙ
 #   _accumulate  combines these with ζᵐ into (V, A, Z) and with ∂ζᵐ into (Sₓ, Sᵧ)
 #   _finish      maps (V, A, Z, Sₓ, Sᵧ) to ∇V
-# A _Hessian geometry carries six radial weights instead of three, with the first two
-# derivatives of each, and _finish then also returns ∇∇V.
+# A _Hessian geometry carries five radial weights instead of three (the sixth is
+# eliminated via ∇²V = 0 in _finish), and _finish then also returns ∇∇V.
 # Orders m and m + 1 are independent and run as a pair: inlined as two SIMD lanes for
 # Float64 tables, otherwise as two scalar columns kept out of line to limit register pressure.
 
@@ -55,8 +55,9 @@ end
 # and F is (q, z)-dependent, so
 #   ∂ᵢ∂ⱼ(FΨ) = (2δᵢⱼ F_q + 4xᵢxⱼ F_qq + 2(xᵢδⱼ₃ + xⱼδᵢ₃) F_qz + δᵢ₃δⱼ₃ F_zz) Ψ
 #             + (2xᵢ F_q + δᵢ₃ F_z) ∂ⱼΨ + (i ↔ j) + F ∂ᵢ∂ⱼΨ.
-# Regular carries (R, Q, Z, Q_q, Q_z, Z_z) with Q = R_q directly. Irregular has F = wᵏ Āₙᵐ(u)
-# times w⁻ᵐ from ζ; it adds Eₙ = w⁻¹ ∂Dₙ/∂u and the weights k²B, kD, from which
+# Regular carries (R, Q, Z, Q_q, Q_z) with Q = R_q directly and drops Z_z via tr(H) = 0.
+# Irregular has F = wᵏ Āₙᵐ(u) times w⁻ᵐ from ζ; it adds Eₙ = w⁻¹ ∂Dₙ/∂u and weight kD
+# (dropping k²B via tr(H) = 0 in _finish), from which
 #   F_q ∝ kB + uwD,  F_qq ∝ k(k + 2)B + (2k + 3)uwD + u²w²E,  F_qz ∝ (k + 1)D + uwE.
 # The factors of w regroup so that ∇∇V = w² (same form in r̂); see _finish.
 
@@ -107,16 +108,11 @@ end
 _initial_history(::_IrregularGeometry, s) = (s, ntuple(_ -> zero(s), Val(3))...)
 _initial_history(::_RegularGeometry, s) = (s, ntuple(_ -> zero(s), Val(5))...)
 _initial_history(::_Hessian{<:_IrregularGeometry}, s) = (s, ntuple(_ -> zero(s), Val(5))...)
-_initial_history(::_Hessian{<:_RegularGeometry}, s) = (s, ntuple(_ -> zero(s), Val(11))...)
+_initial_history(::_Hessian{<:_RegularGeometry}, s) = (s, ntuple(_ -> zero(s), Val(9))...)
 
 _initial_sums(::_IrregularGeometry, gc, gs, k) = (gc, gs, k * gc, k * gs, zero(gc), zero(gc))
 _initial_sums(::_RegularGeometry, gc, gs, k) = (gc, gs, ntuple(_ -> zero(gc), Val(4))...)
-function _initial_sums(::_Hessian{<:_IrregularGeometry}, gc, gs, k)
-    kc, ks = k * gc, k * gs
-    o = zero(gc)
-    return (gc, gs, kc, ks, o, o, k * kc, k * ks, o, o, o, o)
-end
-_initial_sums(::_Hessian{<:_RegularGeometry}, gc, gs, k) = (gc, gs, ntuple(_ -> zero(gc), Val(10))...)
+_initial_sums(h::_Hessian, gc, gs, k) = (_initial_sums(h.g, gc, gs, k)..., ntuple(_ -> zero(gc), Val(4))...)
 
 @inline function _column_step(g, (history, sums), αγ, c, d, k)
     history, weights = _radial_step(g, history, αγ, k)
@@ -144,28 +140,22 @@ end
     return (R′, R, Z′, Z, Q′, Q), (R′, Q′, Z′)
 end
 
-# Weights (B, kB, D, k²B, kD, E); E differentiates the D recurrence once more in u.
+# Weights (B, kB, D, kD, E); k²B is omitted via tr(H) = 0, E = w⁻¹ ∂D/∂u.
 @inline function _radial_step(h::_Hessian{<:_IrregularGeometry}, (B, B₋, D, D₋, E, E₋), (α, γ), k)
+    history′, (B′, kB, D′) = _radial_step(h.g, (B, B₋, D, D₋), (α, γ), k)
     g = h.g
-    αuw, γw² = α * g.uw, γ * g.w²
-    B′ = muladd(αuw, B, -γw² * B₋)
-    D′ = muladd(αuw, D, muladd(α, B, -γw² * D₋))
-    E′ = muladd(αuw, E, muladd(α, D + D, -γw² * E₋))
-    kB = k * B′
-    return (B′, B, D′, D, E′, E), (B′, kB, D′, k * kB, k * D′, E′)
+    E′ = muladd(α * g.uw, E, muladd(α, D + D, -(γ * g.w²) * E₋))
+    return (history′..., E′, E), (B′, kB, D′, k * D′, E′)
 end
 
-# Weights (R, R_q, R_z, R_qq, R_qz, R_zz).
-@inline function _radial_step(h::_Hessian{<:_RegularGeometry}, (R, R₋, Z, Z₋, Q, Q₋, Qq, Qq₋, Qz, Qz₋, Zz, Zz₋), (α, γ), k)
+# Weights (R, R_q, R_z, R_qq, R_qz); R_zz is omitted via tr(H) = 0.
+@inline function _radial_step(h::_Hessian{<:_RegularGeometry}, (R, R₋, Z, Z₋, Q, Q₋, Qq, Qq₋, Qz, Qz₋), (α, γ), k)
+    history′, (R′, Q′, Z′) = _radial_step(h.g, (R, R₋, Z, Z₋, Q, Q₋), (α, γ), k)
     g = h.g
-    αz, γq = α * g.z, γ * g.q
-    R′ = muladd(αz, R, -γq * R₋)
-    Z′ = muladd(α, R, muladd(αz, Z, -γq * Z₋))
-    Q′ = muladd(αz, Q, -γ * muladd(g.q, Q₋, R₋))
+    αz = α * g.z
     Qq′ = muladd(αz, Qq, -γ * muladd(g.q, Qq₋, Q₋ + Q₋))
     Qz′ = muladd(α, Q, muladd(αz, Qz, -γ * muladd(g.q, Qz₋, Z₋)))
-    Zz′ = muladd(α, Z + Z, muladd(αz, Zz, -γq * Zz₋))
-    return (R′, R, Z′, Z, Q′, Q, Qq′, Qq, Qz′, Qz, Zz′, Zz), (R′, Q′, Z′, Qq′, Qz′, Zz′)
+    return (history′..., Qq′, Qq, Qz′, Qz), (R′, Q′, Z′, Qq′, Qz′)
 end
 
 Base.@propagate_inbounds _step(g, st, recurrences, C, S, n, m) =
@@ -217,7 +207,7 @@ end
 # Add column m: V, A, Z += Re[(c - i d) ζᵐ] for each sum pair (c, d); (Sₓ, Sᵧ) += ∂/∂(s, t)
 # of the V term, using ∂ζᵐ/∂s = m ζᵐ⁻¹ and ∂ζᵐ/∂t = i m ζᵐ⁻¹.
 _initial_accumulators(_, o) = ntuple(_ -> o, Val(5))
-_initial_accumulators(::_Hessian, o) = ntuple(_ -> o, Val(14))
+_initial_accumulators(::_Hessian, o) = ntuple(_ -> o, Val(13))
 
 _re(E, F, c, d, acc) = muladd(E, c, muladd(F, d, acc))  # += Re[(c - i d)(E + i F)]
 _im(E, F, c, d, acc) = muladd(E, d, muladd(-F, c, acc))  # += Re[i (c - i d)(E + i F)]
@@ -233,17 +223,17 @@ function _accumulate((V, A, Z, Sₓ, Sᵧ)::NTuple{5, Any}, (gc, gs, ac, as, zc,
     )
 end
 
-# Also W₄…W₆ (weights 4-6 against ζᵐ), ∂/∂(s, t) of weights 2 and 3, and the second
+# Also W₄, W₅ (weights 4-5 against ζᵐ), ∂/∂(s, t) of weights 2 and 3, and the second
 # derivatives (∂ₛ², ∂ₛ∂ₜ) of the V term via ∂²ζᵐ/∂s² = m (m - 1) ζᵐ⁻² (∂ₜ² = -∂ₛ²).
 function _accumulate(
-        (V, A, Z, Sₓ, Sᵧ, W₄, W₅, W₆, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ)::NTuple{14, Any},
-        (gc, gs, ac, as, zc, zs, w₄c, w₄s, w₅c, w₅s, w₆c, w₆s), m, f
+        (V, A, Z, Sₓ, Sᵧ, W₄, W₅, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ)::NTuple{13, Any},
+        (gc, gs, ac, as, zc, zs, w₄c, w₄s, w₅c, w₅s), m, f
     )
     E, F, E₋, F₋, E₂, F₂ = f.ζ
     m₂ = m * (m - 1)
     return (
         _accumulate((V, A, Z, Sₓ, Sᵧ), (gc, gs, ac, as, zc, zs), m, f)...,
-        _re(E, F, w₄c, w₄s, W₄), _re(E, F, w₅c, w₅s, W₅), _re(E, F, w₆c, w₆s, W₆),
+        _re(E, F, w₄c, w₄s, W₄), _re(E, F, w₅c, w₅s, W₅),
         muladd(m, _re(E₋, F₋, ac, as, zero(Aₓ)), Aₓ), muladd(m, _im(E₋, F₋, ac, as, zero(Aᵧ)), Aᵧ),
         muladd(m, _re(E₋, F₋, zc, zs, zero(Zₓ)), Zₓ), muladd(m, _im(E₋, F₋, zc, zs, zero(Zᵧ)), Zᵧ),
         muladd(m₂, _re(E₂, F₂, gc, gs, zero(Sₛₛ)), Sₛₛ), muladd(m₂, _im(E₂, F₂, gc, gs, zero(Sₛₜ)), Sₛₜ),
@@ -328,35 +318,36 @@ function _finish(g::_RegularGeometry, (V, A, Z, Sₓ, Sᵧ))
 end
 
 # The Hessian expansion in the header comment, grouped by tensor structure:
-#   Hᵢⱼ = a₀ δᵢⱼ + a₁ rᵢrⱼ + a₂ (rᵢδⱼ₃ + rⱼδᵢ₃) + a₃ δᵢ₃δⱼ₃ + rᵢbⱼ + rⱼbᵢ + δᵢ₃cⱼ + δⱼ₃cᵢ + dᵢⱼ,
-# with b, c in the (x, y) plane and d = [dₛₛ dₛₜ; dₛₜ -dₛₛ] there.
-function _symmetric_hessian((x, y, z), a₀, a₁, a₂, a₃, (bₓ, bᵧ), (cₓ, cᵧ), dₛₛ, dₛₜ)
+#   Hᵢⱼ = a₀ δᵢⱼ + a₁ rᵢrⱼ + a₂ (rᵢδⱼ₃ + rⱼδᵢ₃) + rᵢbⱼ + rⱼbᵢ + δᵢ₃cⱼ + δⱼ₃cᵢ + dᵢⱼ,
+# with b, c in the (x, y) plane, d = [dₛₛ dₛₜ; dₛₜ -dₛₛ] there, and Hzz = -(Hxx + Hyy) by ∇²V = 0.
+function _symmetric_hessian((x, y, z), a₀, a₁, a₂, (bₓ, bᵧ), (cₓ, cᵧ), dₛₛ, dₛₜ)
     Hxx = a₀ + x * (x * a₁ + 2bₓ) + dₛₛ
     Hyy = a₀ + y * (y * a₁ + 2bᵧ) - dₛₛ
-    Hzz = a₀ + z * (z * a₁ + 2a₂) + a₃
+    Hzz = -(Hxx + Hyy)
     Hxy = x * (y * a₁ + bᵧ) + y * bₓ + dₛₜ
     Hxz = x * (z * a₁ + a₂) + z * bₓ + cₓ
     Hyz = y * (z * a₁ + a₂) + z * bᵧ + cᵧ
     return SMatrix{3, 3}(Hxx, Hxy, Hxz, Hxy, Hyy, Hyz, Hxz, Hyz, Hzz)
 end
 
-function _finish(h::_Hessian{<:_IrregularGeometry}, (V, A, Z, Sₓ, Sᵧ, K², KD, E, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ))
+function _finish(h::_Hessian{<:_IrregularGeometry}, (V, A, Z, Sₓ, Sᵧ, KD, E, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ))
     g = h.g
     V, ∇V = _finish(g, (V, A, Z, Sₓ, Sᵧ))
     (; s, t, u, w) = g
     Ẑ, K̂D, Ê, Ẑₓ, Ẑᵧ = w * Z, w * KD, w * w * E, w * Zₓ, w * Zᵧ
     a₀ = -muladd(u, Ẑ, A)
-    a₁ = muladd(u, muladd(u, Ê, 2K̂D + 3Ẑ), K² + 2A)
+    bₓ, bᵧ = -muladd(u, Ẑₓ, Aₓ), -muladd(u, Ẑᵧ, Aᵧ)
+    # K² = A + 2u Ẑ - 2(s bₓ + t bᵧ) - (1 - u²) Ê from tr(H) = 0.
+    a₁ = muladd(u, 2K̂D + 5Ẑ, 3A) - 2 * muladd(s, bₓ, t * bᵧ) + muladd(2u, u, -one(u)) * Ê
     a₂ = -muladd(u, Ê, K̂D + Ẑ)
-    b = (-muladd(u, Ẑₓ, Aₓ), -muladd(u, Ẑᵧ, Aᵧ))
-    H = _symmetric_hessian((s, t, u), a₀, a₁, a₂, Ê, b, (Ẑₓ, Ẑᵧ), Sₛₛ, Sₛₜ)
+    H = _symmetric_hessian((s, t, u), a₀, a₁, a₂, (bₓ, bᵧ), (Ẑₓ, Ẑᵧ), Sₛₛ, Sₛₜ)
     return V, ∇V, (w * w) * H
 end
 
-function _finish(h::_Hessian{<:_RegularGeometry}, (V, A, Z, Sₓ, Sᵧ, W₄, W₅, W₆, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ))
+function _finish(h::_Hessian{<:_RegularGeometry}, (V, A, Z, Sₓ, Sᵧ, W₄, W₅, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ))
     g = h.g
     V, ∇V = _finish(g, (V, A, Z, Sₓ, Sᵧ))
-    H = _symmetric_hessian((g.x, g.y, g.z), 2A, 4W₄, 2W₅, W₆, (2Aₓ, 2Aᵧ), (Zₓ, Zᵧ), Sₛₛ, Sₛₜ)
+    H = _symmetric_hessian((g.x, g.y, g.z), 2A, 4W₄, 2W₅, (2Aₓ, 2Aᵧ), (Zₓ, Zᵧ), Sₛₛ, Sₛₜ)
     return V, ∇V, H
 end
 

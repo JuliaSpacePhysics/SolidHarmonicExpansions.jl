@@ -69,9 +69,13 @@ end
             @test H ≈ ∇∇V rtol = 1.0e-13
             if iszero(x[1])
                 @test H ≈ hessian(e, [1.0e-8, -1.0e-8, x[3]]) rtol = 1.0e-6
+                @test ForwardDiff.jacobian(y -> vec(hessian(e, y)), [1.0e-16, 0.0, x[3]]) ≈
+                    ForwardDiff.jacobian(y -> vec(hessian(e, y)), x) rtol = 1.0e-12
             end
         end
     end
+    q = Irregular(Schmidt, [0.0, 0.0, 1.0])
+    @test ForwardDiff.hessian(y -> hessian(q, y)[1, 1], [0.0, 0.0, 1.0])[1, 1] ≈ 135.0 rtol = 1.0e-13
 end
 
 @testitem "Spherical coordinates" setup = [Oracle] begin
