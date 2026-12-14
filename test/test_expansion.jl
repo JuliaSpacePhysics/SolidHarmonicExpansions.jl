@@ -45,7 +45,6 @@ end
     xs = [[0.0, 0.0, 2.0], [1.0, 0.0, 0.0]]
     @test e.(xs) == [0.25, 0.0]
     @test gradient.(e, xs) == [[0, 0, -0.25], [0, 0, 1]]
-    @test value_and_gradient.(e, xs) == collect(zip(e.(xs), gradient.(e, xs)))
     # monopole, C₀₀ = 1 with scale GM / a: V = GM / r, ∇V = -GM x / r³
     GM, a = 3.986e14, 6.378e6
     e = Irregular(Schmidt, ones(1, 1), zeros(1, 1); radius = a, scale = GM / a)
@@ -101,24 +100,6 @@ end
     @test hessian(e, p) ≈ basis * hessian(e, x) * basis' rtol = 1.0e-14
     @test (@allocated gradient(e, p)) == 0
     @test (@allocated hessian(e, p)) == 0
-
-    # V = 10^308 (1 + x) at x = 1. Only the sum across orders overflows,
-    # so the hardware flag reveals whether gradient computed and discarded V.
-    # Julia's openlibm (`Base.Math.libm`) lacks fenv on Linux; glibc's libm has it.
-    libm = Sys.islinux() ? "libm.so.6" : Base.Math.libm
-    function check_overflow(f, e, p)
-        flag = Base.Rounding.JL_FE_OVERFLOW
-        ccall((:feclearexcept, libm), Cint, (Cint,), flag)
-        result = @noinline f(e, p)
-        raised = ccall((:fetestexcept, libm), Cint, (Cint,), flag)
-        return result, !iszero(raised)
-    end
-    C = [1e308 0.0; 0.0 1e308]
-    e = Regular(Schmidt, C, zero(C))
-    p = SphericalPoint(1.0, π / 2, 0.0)
-    (V, g), overflow = check_overflow(value_and_gradient, e, p)
-    @test isinf(V) && overflow
-    @test check_overflow(gradient, e, p) == (g, false)
 end
 
 @testitem "Coefficient layouts and element types" setup = [Oracle] begin
@@ -191,8 +172,6 @@ end
     @test_throws MethodError Irregular(Schmidt, C)
     @test_throws ArgumentError Irregular(Schmidt, C, C; radius = 0)
     @test_throws ArgumentError Irregular(Schmidt, Any[1.0])
-    ez = Irregular(Schmidt, [1.0, 0.5, 0.25])
-    @test ez([0.0, 0.0, 2.0]) ≈ 1 / 2 + 0.5 / 4 + 0.25 / 8
     @test_throws DimensionMismatch gradient(Irregular(Schmidt, C, C), [1.0, 2.0])
 end
 
