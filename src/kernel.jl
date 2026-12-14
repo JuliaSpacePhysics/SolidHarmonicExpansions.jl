@@ -302,7 +302,8 @@ _rescale(f, _, ::Nothing) = f
         m <= M && (f₀ = _rescale(_advance(f₁, g, recurrences, m), small, τ))
     end
     if m == M
-        acc = _accumulate(acc, _column(g, recurrences, C, S, m, N, f₀.seed), m, f₀)
+        sums = m == N ? last(_column_init(g, C, S, m, f₀.seed)) : _column(g, recurrences, C, S, m, N, f₀.seed)
+        acc = _accumulate(acc, sums, m, f₀)
     end
     return _finish(g, map(a -> a * down, acc))
 end
