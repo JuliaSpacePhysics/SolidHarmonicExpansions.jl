@@ -68,6 +68,7 @@ B = -gradient(igrf, [7000.0, 0.0, 1000.0])  # nT
 
 - [SatelliteToolboxGravityModels.jl](https://github.com/JuliaSpace/SatelliteToolboxGravityModels.jl) reads ICGEM gravity models.
 - [SatelliteToolboxGeomagneticField.jl](https://github.com/JuliaSpace/SatelliteToolboxGeomagneticField.jl) evaluates IGRF.
-- [SpheriCart.jl](https://github.com/ACEsuit/SpheriCart.jl) evaluates individual regular solid harmonics in Cartesian coordinates.
+- [SpheriCart.jl](https://github.com/lab-cosmo/sphericart/tree/main/julia) returns each regular solid harmonic up to degree $L$ and leaves the coefficient sum to the caller, which suits low degrees.
+- [SphericalHarmonicExpansions.jl](https://github.com/hofmannmartin/SphericalHarmonicExpansions.jl) represents low-degree regular expansions as symbolic Cartesian polynomials, with coefficient translation and rotation.
 - [SHTOOLS](https://shtools.github.io/SHTOOLS/) supports spherical harmonic analysis and synthesis.
 - [GeographicLib `SphericalHarmonic`](https://github.com/geographiclib/geographiclib/blob/main/include/GeographicLib/SphericalHarmonic.hpp) evaluates solid harmonic expansions in C++ using Clenshaw summation.
