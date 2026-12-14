@@ -1,4 +1,4 @@
-@testitem "Potential and gradient against closed form" setup = [Oracle] begin
+@testitem "Potential, gradient and Hessian against closed form" setup = [Oracle] begin
     using ForwardDiff
     C, S = Oracle.random_coefficients(10)
     for (kind, normalization, x, options) in (
@@ -14,6 +14,9 @@
         V, ∇V = value_and_gradient(e, x)
         @test V ≈ f(big.(x)) rtol = 1.0e-13
         @test ∇V ≈ ForwardDiff.gradient(f, big.(x)) rtol = 1.0e-13
+        V₂, ∇V₂, H = value_gradient_and_hessian(e, x)
+        @test V₂ ≈ V && ∇V₂ ≈ ∇V
+        @test H ≈ ForwardDiff.hessian(f, big.(x)) rtol = 1.0e-13
     end
 end
 
@@ -58,13 +61,14 @@ end
             (Irregular(Schmidt, C, S), ([1.3, -0.4, 0.8], [0.0, 0.0, 1.2], [0.0, 0.0, -2.0])),
             (Regular(FullyNormalized, C, S), ([0.3, -0.4, 0.5], [0.0, 0.0, 0.7])),
         )
-        hessian(x) = ForwardDiff.jacobian(y -> gradient(e, y), x)
         for x in points
-            H = hessian(x)
+            H = hessian(e, x)
             @test tr(H) ≈ 0 atol = 1.0e-12 * norm(H)
-            @test H ≈ H' rtol = 1.0e-13
+            ∇∇V = ForwardDiff.jacobian(y -> gradient(e, y), x)
+            @test ∇∇V ≈ ∇∇V' rtol = 1.0e-13
+            @test H ≈ ∇∇V rtol = 1.0e-13
             if iszero(x[1])
-                @test H ≈ hessian([1.0e-8, -1.0e-8, x[3]]) rtol = 1.0e-6
+                @test H ≈ hessian(e, [1.0e-8, -1.0e-8, x[3]]) rtol = 1.0e-6
             end
         end
     end
@@ -90,7 +94,9 @@ end
     p = SphericalPoint(r, θ, φ)
     @test gradient(e, p) ≈ basis * g rtol = 1.0e-14
     @test e(p) ≈ e(x) rtol = 1.0e-14
+    @test hessian(e, p) ≈ basis * hessian(e, x) * basis' rtol = 1.0e-14
     @test (@allocated gradient(e, p)) == 0
+    @test (@allocated hessian(e, p)) == 0
 
     # V = 10^308 (1 + x) at x = 1. Only the sum across orders overflows,
     # so the hardware flag reveals whether gradient computed and discarded V.
@@ -150,6 +156,7 @@ end
     V, ∇V = value_and_gradient(eu, (1000 .* x) .* u"m")
     @test V ≈ e(x) * u"nT*km"
     @test ∇V ≈ gradient(e, x) .* u"nT"
+    @test hessian(eu, x .* u"km") ≈ hessian(e, x) .* u"nT/km"
     r = sqrt(sum(abs2, x))
     @test gradient(eu, SphericalPoint(r * u"km", acos(x[3] / r), atan(x[2], x[1]))) ≈
         gradient(e, SphericalPoint(r, acos(x[3] / r), atan(x[2], x[1]))) .* u"nT"
@@ -194,9 +201,12 @@ end
     for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
         e = @inferred kind(normalization, C, S)
         gradient(e, x)
+        hessian(e, x)
         @test (@allocated gradient(e, x)) == 0
+        @test (@allocated hessian(e, x)) == 0
         @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, x)
         @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
+        @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, x)
     end
 
     # concurrent growth of a fresh table, against the same kernel on a separate, settled table
@@ -251,6 +261,7 @@ end
     for kind in (Irregular, Regular)
         e = kind(FullyNormalized, C, S)
         @test gradient(e, x) ≈ reference(kind, C, S, x) rtol = 2N * eps()  # ~N eps: recurrence rounding
+        @test hessian(e, x) ≈ ForwardDiff.jacobian(y -> gradient(e, y), x) rtol = 2N * eps()
         # Float32 runs in Float64
         x32 = Float32.(x)
         e32 = kind(FullyNormalized, Float32.(C), Float32.(S))

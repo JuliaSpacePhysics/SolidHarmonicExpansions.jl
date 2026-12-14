@@ -1,9 +1,9 @@
 module SolidHarmonicExpansions
 
-using StaticArrays: SVector
+using StaticArrays: SVector, SMatrix
 
 export SolidHarmonicExpansion, Irregular, Regular, Schmidt, FullyNormalized
-export gradient, value_and_gradient, SphericalPoint
+export gradient, value_and_gradient, hessian, value_gradient_and_hessian, SphericalPoint
 
 include("conventions.jl")
 include("recurrence.jl")

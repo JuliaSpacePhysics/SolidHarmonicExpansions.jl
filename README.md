@@ -1,6 +1,6 @@
 # SolidHarmonicExpansions.jl
 
-Evaluate real [solid harmonic](https://en.wikipedia.org/wiki/Solid_harmonics) expansions and their gradients for gravity, magnetic fields, and other multipole models.
+Evaluate real [solid harmonic](https://en.wikipedia.org/wiki/Solid_harmonics) expansions, their gradients and Hessians for gravity, magnetic fields, and other multipole models.
 
 ```math
 V(r,\theta,\phi) = A \sum_{n=0}^{N} \sum_{m=0}^{\min(n,M)}
@@ -44,6 +44,9 @@ accelerations = gradient.(earth, positions)
 ```
 
 For local gradient components, see `?SphericalPoint` in the Julia REPL.
+
+For second derivatives, such as the gravity gradient tensor or ∇**B** = -∇∇V, use `hessian(earth, x)`
+or `value_gradient_and_hessian(earth, x)`, several times less than differentiating `gradient` with ForwardDiff.
 
 ## Using your own coefficients
 
