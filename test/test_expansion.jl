@@ -11,11 +11,15 @@
         )
         e = kind(normalization, C, S; options...)
         f(y) = Oracle.potential(kind, normalization, C, S, y; options...)
-        V, ∇V = value_and_gradient(e, x)
-        @test V ≈ f(big.(x)) rtol = 1.0e-13
-        @test ∇V ≈ ForwardDiff.gradient(f, big.(x)) rtol = 1.0e-13
-        V₂, ∇V₂, H = value_gradient_and_hessian(e, x)
-        @test V₂ ≈ V && ∇V₂ ≈ ∇V
+        Vref = f(big.(x))
+        gref = ForwardDiff.gradient(f, big.(x))
+        for model in (e, pack(e))
+            V, g = value_and_gradient(model, x)
+            @test V ≈ Vref rtol = 1.0e-13
+            @test g ≈ gref rtol = 1.0e-13
+        end
+        V, g, H = value_gradient_and_hessian(e, x)
+        @test V ≈ Vref && g ≈ gref
         @test H ≈ ForwardDiff.hessian(f, big.(x)) rtol = 1.0e-13
     end
 end
@@ -50,7 +54,9 @@ end
     e = Irregular(Schmidt, ones(1, 1), zeros(1, 1); radius = a, scale = GM / a)
     x = [7.0e6, -1.0e6, 2.0e6]
     @test e(x) ≈ GM / norm(x) rtol = 1.0e-14
-    @test gradient(e, x) ≈ -GM * x / norm(x)^3 rtol = 1.0e-14
+    for model in (e, pack(e))
+        @test gradient(model, x) ≈ -GM * x / norm(x)^3 rtol = 1.0e-14
+    end
 end
 
 @testitem "Harmonic and curl-free through the poles" setup = [Oracle] begin
@@ -130,6 +136,7 @@ end
 
     # Zonal models from vectors.
     zonal = Irregular(Schmidt, C[:, 1])
+    @test gradient(pack(zonal), x) ≈ gradient(zonal, x) rtol = 1.0e-13
     @test value_and_gradient(zonal, x) == value_and_gradient(Irregular(Schmidt, C, S; order = 0), x)
 
     # Sₙ₀ is never read
@@ -162,6 +169,10 @@ end
         gradient(e, SphericalPoint(r, acos(x[3] / r), atan(x[2], x[1]))) .* u"nT"
     @test gradient(Irregular(Schmidt, C[:, 1] .* u"nT"; radius = 6371.2u"km", scale = 6371.2u"km"), x .* u"km") ≈
         gradient(Irregular(Schmidt, C[:, 1]; radius = 6371.2, scale = 6371.2), x) .* u"nT"
+    for kind in (Irregular, Regular)
+        e_km = kind(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2)
+        @test gradient(pack(e_km), x .* u"km") ≈ gradient(e_km, x .* u"km")
+    end
     @test_throws MethodError SphericalPoint(1.0, 1.0u"rad", 0.0u"rad")
 end
 
@@ -196,11 +207,13 @@ end
     x = SA[1.1, -0.3, 0.7]
     for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
         e = @inferred kind(normalization, C, S)
-        gradient(e, x)
+        for model in (e, @inferred(pack(e)))
+            gradient(model, x)
+            @test (@allocated gradient(model, x)) == 0
+            @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(model, x)
+        end
         hessian(e, x)
-        @test (@allocated gradient(e, x)) == 0
         @test (@allocated hessian(e, x)) == 0
-        @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, x)
         @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
         @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, x)
     end
@@ -285,4 +298,21 @@ end
         e = kind(FullyNormalized, C, S)
         @test gradient(e, x) ≈ gradient(e, big.(x)) rtol = 1.0e-13
     end
+end
+
+@testitem "Packing and snapshot semantics" setup = [Oracle] begin
+    C, S = map(x -> Float32.(x), Oracle.random_coefficients(33))
+    for e in (Regular(Schmidt, BigFloat[0, 1]), Regular(Schmidt, [0, 1 // 10]))
+        @test gradient(pack(e), [0.3, 0.2, 0.1]) == gradient(e, [0.3, 0.2, 0.1])
+    end
+
+    e = Irregular(Schmidt, C, S)
+    p = pack(e)
+    x = SphericalPoint(1.1, 0.8, 0.4)
+    V, g, H = value_gradient_and_hessian(e, x)
+    C .= S .= 0
+    @test p(x) ≈ V
+    @test gradient(p, x) ≈ g rtol = 1.0e-12
+    @test hessian(p, x) ≈ H
+    @test gradient(p, SphericalPoint(big(x.r), x.θ, x.φ)) ≈ g rtol = 1.0e-12
 end

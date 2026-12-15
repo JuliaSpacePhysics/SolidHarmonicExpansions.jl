@@ -1,0 +1,135 @@
+# Low-degree fast path: 4-output (V, ∂ₓV, ∂ᵧV, ∂_zV) coefficients in a Chebyshev-scaled
+# regular basis R̃ₘᵐ = 1, R̃ₘ₊₁ᵐ = 2z, R̃ₙᵐ = 2z R̃ₙ₋₁ᵐ - γ̃ₙᵐ q R̃ₙ₋₂ᵐ (q = r²).
+# Derivatives of regular harmonics are regular harmonics of degree n - 1, so all four
+# outputs share one recurrence. Irregular uses Kelvin inversion: V_irr(x) = w V_reg(w² x).
+
+_cheb_neg_gamma(n, m) = -4 * (n - 1 - m) * (n - 1 + m) / ((2n - 3) * (2n - 1))
+
+# Mutable so calls pass a pointer rather than copying `snapshot`'s fields.
+mutable struct PackedExpansion{E <: SolidHarmonicExpansion}
+    const snapshot::E
+    const terms::Vector{NTuple{4, _Lanes}}
+    const nγ::Vector{Float64}
+    const order::Int
+end
+
+const _Expansion = Union{SolidHarmonicExpansion, PackedExpansion}
+_model(e::SolidHarmonicExpansion) = e
+_model(p::PackedExpansion) = p.snapshot
+Base.summary(io::IO, p::PackedExpansion) = show(io, p)
+Base.show(io::IO, p::PackedExpansion) = print(io, "pack(", p.snapshot, ")")
+
+# With a = C + iS, the m = 0 source contributes twice to m = 1 (no negative-order partner).
+Base.@propagate_inbounds function _grad_coeffs_cheb(a, n, m)
+    lo, hi = n + 1 - m, n + 1 + m
+    d = inv(2n + 1)
+    left = m == 0 ? 0.0im : -((m == 1 ? 4.0 : 2.0) * lo * (lo + 1) * d) * _coef(a, n + 1, m - 1)
+    right = (0.5 * hi * (hi + 1) * d) * _coef(a, n + 1, m + 1)
+    z = (2 * lo * hi * d) * _coef(a, n + 1, m)
+    return left + right, im * (left - right), z
+end
+
+_term_count(N, M) = (M + 1) * (2N + 2 - M) ÷ 2
+
+"""
+    pack(e::SolidHarmonicExpansion)
+
+Snapshot `e` into precomputed tables for faster low-degree `gradient` and
+`value_and_gradient` at `Float64` positions (roughly `degree ≲ 50`); other calls
+fall back to the snapshot. Coefficients must convert to `Float64`.
+"""
+pack(p::PackedExpansion) = p
+function pack(e::SolidHarmonicExpansion{K}) where {K}
+    (; normalization, C, S, radius, scale) = e
+    N, M = e.degree, e.order
+    # Copy the active block so later edits to C, S cannot desynchronize the snapshot.
+    c = C[begin:(begin + N), begin:(begin + M)]
+    s = M == 0 ? similar(S, 0, 0) : S[begin:(begin + N), begin:(begin + M)]
+    snapshot = SolidHarmonicExpansion{K}(normalization, c, s; radius, scale)
+
+    # Differentiation can raise order by 1 (lowering degree by 1); zero padding covers boundary neighbors.
+    M_eval = M < N - 1 ? M + 1 : M
+    a = zeros(ComplexF64, N + 2, M_eval + 2)
+    seed = 1.0
+    @inbounds for m in 0:M
+        m > 0 && (seed *= sectoral(normalization, Float64, m))
+        sc = seed
+        for n in m:N
+            n > m && (sc *= 0.5 * first(recurrence(normalization, Float64, n, m)))
+            sv = m == 0 ? 0.0 : Float64(_coef(s, n, m))
+            a[n + 1, m + 1] = sc * complex(Float64(_coef(c, n, m)), sv)
+        end
+    end
+
+    terms = Vector{NTuple{4, _Lanes}}(undef, _term_count(N, M_eval))
+    nγ = zeros(length(terms))
+    i = 1
+    @inbounds for m in 0:M_eval
+        for n in m:N
+            n >= m + 2 && (nγ[i] = _cheb_neg_gamma(n, m))
+            v = _coef(a, n, m)
+            x, y, z = _grad_coeffs_cheb(a, n, m)
+            terms[i] = (_Lanes(real(v), real(x)), _Lanes(real(y), real(z)),
+                        _Lanes(imag(v), imag(x)), _Lanes(imag(y), imag(z)))
+            i += 1
+        end
+    end
+    return PackedExpansion(snapshot, terms, nγ, M_eval)
+end
+
+@inline function _cheb_column(terms, nγ, i, len, z2, q)
+    sums = @inbounds terms[i]
+    len == 1 && return sums
+    sums = @inbounds _add_cheb_term(z2, terms[i + 1], sums)
+    prev, R = 1.0, z2
+    @inbounds for d in 2:(len - 1)
+        prev, R = R, muladd(z2, R, (nγ[i + d] * q) * prev)
+        sums = _add_cheb_term(R, terms[i + d], sums)
+    end
+    return sums
+end
+
+@inline _add_cheb_term(R, term, sums) = map((a, b) -> muladd(R, a, b), term, sums)
+
+@inline function _eval_cheb(terms, nγ, N, M, x, y, z, q)
+    z2 = 2z
+    vx, yz, _, _ = _cheb_column(terms, nγ, 1, N + 1, z2, q)
+    i = N + 2
+    E, F = x, y
+    for m in 1:M
+        len = N + 1 - m
+        cvx, cyz, svx, syz = _cheb_column(terms, nγ, i, len, z2, q)
+        i += len
+        vx = muladd(E, cvx, muladd(F, svx, vx))
+        yz = muladd(E, cyz, muladd(F, syz, yz))
+        E, F = _next_power(E, F, x, y)
+    end
+    return _lane(vx, 1), SVector(_lane(vx, 2), _lane(yz, 1), _lane(yz, 2))
+end
+
+@inline _evaluate_kernel(p::PackedExpansion, g, d::Val) = _evaluate_kernel(p.snapshot, g, d)
+# No extended-range rescaling: finite through N ≤ 1000 near |x| ~ radius.
+@inline _evaluate_kernel(p::PackedExpansion, g::_RegularGeometry{Float64}, ::Val{1}) =
+    _eval_cheb(p.terms, p.nγ, p.snapshot.degree, p.order, g.x, g.y, g.z, g.q)
+@inline _evaluate_kernel(p::PackedExpansion, g::_IrregularGeometry{Float64}, ::Val{1}) =
+    _kelvin_gradient(p, g.w * SVector(g.s, g.t, g.u), g.w², g.w)
+
+# Kelvin point y = w² x (w = 1/|x|): ∇(w V_reg(y)) = w (w² ∇V_reg - (2 y⋅∇V_reg + V_reg) y).
+@inline function _kelvin_gradient(p, y, w², w)
+    v, grad = _eval_cheb(p.terms, p.nγ, p.snapshot.degree, p.order, y[1], y[2], y[3], w²)
+    α = muladd(2, muladd(y[1], grad[1], muladd(y[2], grad[2], y[3] * grad[3])), v)
+    return w * v, w * (w² * grad - α * y)
+end
+
+# Bypass `_geometry` so `sqrt(w²)` overlaps with evaluation and `inv(a)` stays off the critical path.
+@inline function _evaluate_cartesian(p::PackedExpansion{<:Irregular}, position, d::Val{1})
+    m = p.snapshot
+    x, y, z = _xyz(position)
+    W, inv_a = _working_scale(m, x, y, z)
+    W === Float64 || return _evaluate_cartesian(m, position, d)
+    a = one(W) * m.radius
+    r = SVector(one(W) * x, one(W) * y, one(W) * z)
+    a_inv_r² = a / _radius_squared(r...)
+    w² = a * a_inv_r²
+    return _rescale(m, inv_a, _kelvin_gradient(p, a_inv_r² * r, w², sqrt(w²)), d)
+end

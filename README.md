@@ -60,8 +60,12 @@ Gauss coefficients `g` and `h` in nT, set both `radius` and `scale` to the refer
 ```julia
 a = 6371.2  # km
 igrf = Irregular(Schmidt, g, h; radius = a, scale = a)
-B = -gradient(igrf, [7000.0, 0.0, 1000.0])  # nT
+field = pack(igrf)
+B = -gradient(field, [7000.0, 0.0, 1000.0])  # nT
 ```
+
+`pack(e)` snapshots `e` into precomputed tables for faster low-degree `gradient`
+and `value_and_gradient` at `Float64` positions; other calls behave as with `e`.
 
 ## Related tools
 

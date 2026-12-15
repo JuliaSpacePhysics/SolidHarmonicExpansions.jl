@@ -19,5 +19,8 @@ for N in (13, 120, 2190)
 end
 let (C, S) = coefficients(13)
     e = Irregular(Schmidt, C, S)
+    p = pack(e)
+    SUITE["packed gradient"]["degree 13"] = @benchmarkable gradient($p, $X)
+    SUITE["packing"]["degree 13"] = @benchmarkable pack($e)
     SUITE["irregular"]["spherical"] = @benchmarkable gradient($e, $(SphericalPoint(1.3, 0.8, 0.4)))
 end

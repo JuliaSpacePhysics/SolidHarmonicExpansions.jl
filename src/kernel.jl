@@ -1,3 +1,5 @@
+# Coordinates arrive in units of the reference radius; the caller applies `scale`.
+#
 # With P̄ₙᵐ(cos θ) = Āₙᵐ(cos θ) sinᵐθ, each term factors as
 #   (radial factor · Āₙᵐ) · Re[(Cₙᵐ - i Sₙᵐ) ζᵐ],   ζ = sin θ e^{iφ} (times r if regular).
 # Āₙᵐ is a polynomial in cos θ, so nothing divides by sin θ at the poles (Pines 1973).
@@ -44,17 +46,20 @@ _extract(::Val, r) = r
 end
 
 # `d` is Val(0) for V, Val(1) for (V, ∇V), or Val(2) for (V, ∇V, ∇∇V).
-@inline function _evaluate_kernel(e, inv_r, geometry, d::Val{D}) where {D}
-    (; normalization, C, S, scale, degree, order) = e
+@inline function _evaluate_kernel(e::SolidHarmonicExpansion, geometry, d::Val)
+    (; normalization, C, S, degree, order) = e
     K = _constant_type(_coord_type(geometry))
     g = _wrap_geometry(geometry, d)
     # Using the base table avoids an atomic load, GC frame, and rescaling (Āₙᵐ ≤ 10⁶).
     cache = K === Float64 ? recurrence_cache(normalization) : nothing
-    res = if cache !== nothing && degree <= _BASE_DEGREE
-        _extract(d, _sum_orders(g, cache.base, C, S, degree, order, true, true, nothing))
-    else
-        _evaluate_general(g, normalization, K, cache, C, S, degree, order, d)
+    if cache !== nothing && degree <= _BASE_DEGREE
+        return _extract(d, _sum_orders(g, cache.base, C, S, degree, order, true, true, nothing))
     end
+    return _evaluate_general(g, normalization, K, cache, C, S, degree, order, d)
+end
+
+@inline function _rescale(e, inv_r, res, ::Val{D}) where {D}
+    (; scale) = e
     D == 0 && return scale * res
     V, ∇V = res
     sr = scale * inv_r
@@ -73,21 +78,25 @@ function _xyz(x)
     return @inbounds float(x[i]), float(x[i + 1]), float(x[i + 2])
 end
 
-@inline function _evaluate(e::SolidHarmonicExpansion, position, d::Val)
+@inline _evaluate(e, position, d::Val) = _evaluate_cartesian(e, position, d)
+
+@inline function _evaluate_cartesian(e, position, d::Val)
     x, y, z = _xyz(position)
-    W, inv_r = _working_scale(e, x, y, z)
-    g = _geometry(e, convert(W, x * inv_r), convert(W, y * inv_r), convert(W, z * inv_r))
-    return _evaluate_kernel(e, inv_r, g, d)
+    m = _model(e)
+    W, inv_r = _working_scale(m, x, y, z)
+    g = _geometry(m, convert(W, x * inv_r), convert(W, y * inv_r), convert(W, z * inv_r))
+    return _rescale(m, inv_r, _evaluate_kernel(e, g, d), d)
 end
 
-@inline function _evaluate(e::SolidHarmonicExpansion, p::SphericalPoint, d::Val{D}) where {D}
-    W, inv_r = _working_scale(e, p.r, p.θ, p.φ)
+@inline function _evaluate(e, p::SphericalPoint, d::Val{D}) where {D}
+    m = _model(e)
+    W, inv_r = _working_scale(m, p.r, p.θ, p.φ)
     # Near a pole, rounding cosθ to ±1 before promotion loses the colatitude.
     sinθ, cosθ = sincos(convert(W, p.θ))
     sinφ, cosφ = sincos(convert(W, p.φ))
     s, t, u = sinθ * cosφ, sinθ * sinφ, cosθ
-    g = _spherical_geometry(e, convert(W, p.r * inv_r), s, t, u)
-    res = _evaluate_kernel(e, inv_r, g, d)
+    g = _spherical_geometry(m, convert(W, p.r * inv_r), s, t, u)
+    res = _rescale(m, inv_r, _evaluate_kernel(e, g, d), d)
     D == 0 && return res
     Q = SMatrix{3, 3}(s, cosθ * cosφ, -sinφ, t, cosθ * sinφ, cosφ, u, -sinθ, zero(sinθ))
     V, ∇V = res
