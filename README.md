@@ -63,11 +63,18 @@ igrf = Irregular(Schmidt, g, h; radius = a, scale = a)
 B = -gradient(igrf, [7000.0, 0.0, 1000.0])  # nT
 ```
 
+## Performance
+
+![Single-point solid harmonic evaluation benchmark](https://raw.githubusercontent.com/JuliaSpacePhysics/SolidHarmonicExpansions.jl/assets/benchmark.svg)
+
+`SolidHarmonicExpansions.jl` and `SphericalHarmonics.jl` compile once for all degrees. Reproduce with [`benchmark/compare/run.jl`](benchmark/compare/run.jl).
+
 ## Related tools
 
+- [SpheriCart.jl](https://github.com/lab-cosmo/sphericart/tree/main/julia) evaluates the regular solid-harmonic basis and gradients (batched CPU/GPU) without coefficient contraction; low degree only, no irregular expansions or Hessians.
+- [SphericalHarmonicExpansions.jl](https://github.com/hofmannmartin/SphericalHarmonicExpansions.jl) represents low-degree regular expansions as symbolic Cartesian polynomials ($O(N^3)$ monomials; `fastfunc` compiles per expansion); no irregular expansions or fused derivative kernels.
+- [SphericalHarmonics.jl](https://github.com/jishnub/SphericalHarmonics.jl) evaluates spherical harmonics $Y_l^m(\theta, \phi)$ via a per-thread cache; no radial factors, derivatives, or Cartesian input.
 - [SatelliteToolboxGravityModels.jl](https://github.com/JuliaSpace/SatelliteToolboxGravityModels.jl) reads ICGEM gravity models.
 - [SatelliteToolboxGeomagneticField.jl](https://github.com/JuliaSpace/SatelliteToolboxGeomagneticField.jl) evaluates IGRF.
-- [SpheriCart.jl](https://github.com/lab-cosmo/sphericart/tree/main/julia) returns each regular solid harmonic up to degree $L$ and leaves the coefficient sum to the caller, which suits low degrees.
-- [SphericalHarmonicExpansions.jl](https://github.com/hofmannmartin/SphericalHarmonicExpansions.jl) represents low-degree regular expansions as symbolic Cartesian polynomials, with coefficient translation and rotation.
 - [SHTOOLS](https://shtools.github.io/SHTOOLS/) supports spherical harmonic analysis and synthesis.
 - [GeographicLib `SphericalHarmonic`](https://github.com/geographiclib/geographiclib/blob/main/include/GeographicLib/SphericalHarmonic.hpp) evaluates solid harmonic expansions in C++ using Clenshaw summation.

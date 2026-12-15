@@ -6,3 +6,4 @@ Manifest*.toml
 /docs/build/
 .CondaPkg
 *local*
+benchmark/compare/benchmark.svg
