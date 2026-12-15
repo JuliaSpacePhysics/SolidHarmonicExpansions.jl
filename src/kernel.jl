@@ -240,10 +240,41 @@ Base.@propagate_inbounds _step(g, st, recurrences, C, S, n, m) =
     return last(st)
 end
 
+# Closed-form step from n = m to n = m + 1 where γ = 0 and prior derivative history vanishes.
+# Avoiding c * 0 prevents IEEE non-folding on the zero radial weights.
+@inline function _first_step(g::_RegularGeometry, (gc, gs, _, _, _, _), αs, c, d, m, seed)
+    R′ = αs * g.z
+    o = zero(R′)
+    return (R′, seed, o, o), (muladd(c, R′, gc), muladd(d, R′, gs), zero(gc), zero(gs), c * αs, d * αs)
+end
+@inline function _first_step(h::_Hessian{<:_RegularGeometry}, sums, αs, c, d, m, seed)
+    (R′, s, o, _), (gc, gs, ac, as, zc, zs) = _first_step(h.g, sums, αs, c, d, m, seed)
+    z = zero(gc)
+    return (R′, s, o, o, o, o), (gc, gs, ac, as, zc, zs, z, z, z, z)
+end
+@inline function _first_step(g::_IrregularGeometry, (gc, gs, ac, as, _, _), αs, c, d, m, seed)
+    B′ = αs * g.uw
+    kB = (2m + 2) * B′
+    return (B′, seed, αs, zero(B′)), (
+        muladd(c, B′, gc), muladd(d, B′, gs),
+        muladd(c, kB, ac), muladd(d, kB, as),
+        c * αs, d * αs,
+    )
+end
+@inline function _first_step(h::_Hessian{<:_IrregularGeometry}, sums, αs, c, d, m, seed)
+    (B′, s, D′, o), (gc, gs, ac, as, zc, zs) = _first_step(h.g, sums, αs, c, d, m, seed)
+    kD = (2m + 2) * D′
+    z = zero(gc)
+    return (B′, s, D′, o, o, o), (gc, gs, ac, as, zc, zs, c * kD, d * kD, z, z)
+end
+
 # Step order m alone to degree m + 1, where order m + 1 starts, so both share the loop.
 @inline function _pair_init(g, recurrences, C, S, m, seed₀, seed₁)
-    st₀ = _column_init(g, C, S, m, seed₀)
-    st₀ = @inbounds _step(g, st₀, recurrences, C, S, m + 1, m)
+    _, sums₀ = _column_init(g, C, S, m, seed₀)
+    @inbounds begin
+        αs = _alpha(recurrences, m + 1, m) * seed₀
+        st₀ = _first_step(g, sums₀, αs, _coef(C, m + 1, m), _sine(S, m + 1, m), m, seed₀)
+    end
     return st₀, _column_init(g, C, S, m + 1, seed₁)
 end
 

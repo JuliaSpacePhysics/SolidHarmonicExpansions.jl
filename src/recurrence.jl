@@ -78,6 +78,7 @@ function _recurrence(tab::RecurrenceTable, n, m)
     i = _recurrence_index(tab.degree, n, m)
     return @inbounds tab.α[i], tab.γ[i]
 end
+_alpha(tab::RecurrenceTable, n, m) = @inbounds tab.α[_recurrence_index(tab.degree, n, m)]
 # ((αₙᵐ, αₙᵐ⁺¹), (γₙᵐ, γₙᵐ⁺¹)) for even m, adjacent in the pair layout.
 function _recurrence_pair(tab::RecurrenceTable, n, m)
     i = _recurrence_index(tab.degree, n, m)
@@ -87,5 +88,6 @@ _sectoral(tab::RecurrenceTable, m) = @inbounds tab.σ[m]
 _inv2n1(tab::RecurrenceTable, n) = @inbounds tab.inv2n1[n]
 
 _recurrence(t::_OnDemandRecurrences{T}, n, m) where {T} = recurrence(t.normalization, T, n, m)
+_alpha(t::_OnDemandRecurrences{T}, n, m) where {T} = first(recurrence(t.normalization, T, n, m))
 _sectoral(t::_OnDemandRecurrences{T}, m) where {T} = sectoral(t.normalization, T, m)
 _inv2n1(::_OnDemandRecurrences{T}, n) where {T} = inv(T(2n - 1))
