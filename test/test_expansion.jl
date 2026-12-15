@@ -125,9 +125,9 @@ end
     # BigFloat coefficients reach beyond Float64 precision, also from a narrower position
     x32 = Float32.(x)
     for normalization in (Schmidt, FullyNormalized)
-        eb = Irregular(normalization, big.(C), big.(S))
+        eb = Irregular(normalization, big.(C), big.(S); radius = 3)
         V, ∇V = @inferred value_and_gradient(eb, x32)
-        f(y) = Oracle.potential(Irregular, normalization, C, S, y)
+        f(y) = Oracle.potential(Irregular, normalization, C, S, y; radius = 3)
         @test V ≈ f(big.(x32)) rtol = 1.0e-60
         @test ∇V ≈ ForwardDiff.gradient(f, big.(x32)) rtol = 1.0e-60
     end

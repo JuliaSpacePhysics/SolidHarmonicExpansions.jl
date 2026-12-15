@@ -1,5 +1,3 @@
-# Coordinates arrive in units of the reference radius; the caller applies `scale`.
-#
 # With P̄ₙᵐ(cos θ) = Āₙᵐ(cos θ) sinᵐθ, each term factors as
 #   (radial factor · Āₙᵐ) · Re[(Cₙᵐ - i Sₙᵐ) ζᵐ],   ζ = sin θ e^{iφ} (times r if regular).
 # Āₙᵐ is a polynomial in cos θ, so nothing divides by sin θ at the poles (Pines 1973).
@@ -46,17 +44,25 @@ _extract(::Val, r) = r
 end
 
 # `d` is Val(0) for V, Val(1) for (V, ∇V), or Val(2) for (V, ∇V, ∇∇V).
-@inline function _evaluate_kernel(e::SolidHarmonicExpansion, (ξ₁, ξ₂, ξ₃), d::Val)
-    (; normalization, C, S, degree, order) = e
-    W = _working_type(typeof(ξ₁), typeof(ξ₂), typeof(ξ₃), eltype(C), eltype(S))
+@inline function _evaluate(e::SolidHarmonicExpansion, (x, y, z), d::Val{D}) where {D}
+    (; normalization, C, S, radius, scale, degree, order) = e
+    W = _working_type(typeof(x), typeof(y), typeof(z), typeof(radius), eltype(C), eltype(S))
     K = _constant_type(W)
-    g = _wrap_geometry(_geometry(e, convert(W, ξ₁), convert(W, ξ₂), convert(W, ξ₃)), d)
+    # Normalize at the working precision before rounding any coordinates.
+    inv_r = inv(one(W) * radius)
+    g = _wrap_geometry(_geometry(e, convert(W, x * inv_r), convert(W, y * inv_r), convert(W, z * inv_r)), d)
     # Using the base table avoids an atomic load, GC frame, and rescaling (Āₙᵐ ≤ 10⁶).
     cache = K === Float64 ? recurrence_cache(normalization) : nothing
-    if cache !== nothing && degree <= _BASE_DEGREE
-        return _extract(d, _sum_orders(g, cache.base, C, S, degree, order, true, true, nothing))
+    res = if cache !== nothing && degree <= _BASE_DEGREE
+        _extract(d, _sum_orders(g, cache.base, C, S, degree, order, true, true, nothing))
+    else
+        _evaluate_general(g, normalization, K, cache, C, S, degree, order, d)
     end
-    return _evaluate_general(g, normalization, K, cache, C, S, degree, order, d)
+    D == 0 && return scale * res
+    V, ∇V = res
+    sr = scale * inv_r
+    D == 1 && return scale * V, sr * ∇V
+    return scale * V, sr * ∇V, (sr * inv_r) * res[3]
 end
 
 # Radial weights. Each recurrence below differentiates P̄ₙᵐ = α cos θ P̄ₙ₋₁ᵐ - γ P̄ₙ₋₂ᵐ.

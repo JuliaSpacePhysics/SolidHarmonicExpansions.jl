@@ -3,22 +3,16 @@
 
 Compute the potential and its [`gradient`](@ref) at `x` in one pass.
 """
-@inline function value_and_gradient(e::SolidHarmonicExpansion, x)
-    V, ∇V = _evaluate_kernel(e, map(Base.Fix2(/, e.radius), _xyz(x)), Val(1))
-    return e.scale * V, e.scale * (∇V / e.radius)
-end
+@inline value_and_gradient(e::SolidHarmonicExpansion, x) = _evaluate(e, _xyz(x), Val(1))
 
 """
     value_gradient_and_hessian(e, x) -> (V, ∇V, ∇∇V)
 
 Compute the potential, its gradient and its Hessian in one pass.
 """
-@inline function value_gradient_and_hessian(e::SolidHarmonicExpansion, x)
-    V, ∇V, H = _evaluate_kernel(e, map(Base.Fix2(/, e.radius), _xyz(x)), Val(2))
-    return e.scale * V, e.scale * (∇V / e.radius), e.scale * (H / e.radius^2)
-end
+@inline value_gradient_and_hessian(e::SolidHarmonicExpansion, x) = _evaluate(e, _xyz(x), Val(2))
 
-@inline (e::SolidHarmonicExpansion)(x) = e.scale * _evaluate_kernel(e, map(Base.Fix2(/, e.radius), _xyz(x)), Val(0))
+@inline (e::SolidHarmonicExpansion)(x) = _evaluate(e, _xyz(x), Val(0))
 Base.broadcastable(e::SolidHarmonicExpansion) = Ref(e)
 
 """
