@@ -248,7 +248,7 @@ end
 
 # Also W₄, W₅ (weights 4-5 against ζᵐ), ∂/∂(s, t) of weights 2 and 3, and the second
 # derivatives (∂ₛ², ∂ₛ∂ₜ) of the V term via ∂²ζᵐ/∂s² = m (m - 1) ζᵐ⁻² (∂ₜ² = -∂ₛ²).
-function _accumulate(
+@inline function _accumulate(
         (V, A, Z, Sₓ, Sᵧ, W₄, W₅, Aₓ, Aᵧ, Zₓ, Zᵧ, Sₛₛ, Sₛₜ)::NTuple{13, Any},
         (gc, gs, ac, as, zc, zs, w₄c, w₄s, w₅c, w₅s), m, f
     )
