@@ -57,6 +57,41 @@ end
     return _evaluate_general(g, normalization, K, cache, C, S, degree, order, d)
 end
 
+@inline _scale_result(V, scale, radius) = scale * V
+@inline _scale_result((V, ∇V)::Tuple{Any, Any}, scale, radius) =
+    scale * V, scale * (∇V / radius)
+@inline _scale_result((V, ∇V, H)::Tuple{Any, Any, Any}, scale, radius) =
+    scale * V, scale * (∇V / radius), scale * (H / radius^2)
+
+@inline _scale_result_fast(V, scale, ::Float64) = scale * V
+@inline function _scale_result_fast((V, ∇V)::Tuple{Any, Any}, scale, inv_r::Float64)
+    scale isa _FastReal && V isa Float64 && return Float64(scale) * V, (Float64(scale) * inv_r) * ∇V
+    return scale * V, scale * (inv_r * ∇V)
+end
+@inline function _scale_result_fast((V, ∇V, H)::Tuple{Any, Any, Any}, scale, inv_r::Float64)
+    if scale isa _FastReal && V isa Float64
+        s = Float64(scale)
+        sr = s * inv_r
+        return s * V, sr * ∇V, (sr * inv_r) * H
+    end
+    return scale * V, scale * (inv_r * ∇V), scale * ((inv_r * inv_r) * H)
+end
+
+# Keep the generic `/` scaling path out of line when a plain Float64 radius is extreme.
+@noinline _evaluate_scaled(e, xyz, d::Val) =
+    _scale_result(_evaluate_unit(e, map(Base.Fix2(/, e.radius), xyz), d), e.scale, e.radius)
+
+@inline function _evaluate(e::SolidHarmonicExpansion, xyz, d::Val)
+    W = _working_type(typeof(xyz[1]), typeof(xyz[2]), typeof(xyz[3]), eltype(e.C), eltype(e.S))
+    if W === Float64 && xyz isa Tuple{_FastReal, _FastReal, _FastReal} && e.radius isa _FastReal
+        inv_r = e.inv_radius
+        inv_r > 0.0 || return _evaluate_scaled(e, xyz, d)
+        scaled = (Float64(xyz[1]) * inv_r, Float64(xyz[2]) * inv_r, Float64(xyz[3]) * inv_r)
+        return _scale_result_fast(_evaluate_unit(e, scaled, d), e.scale, inv_r)
+    end
+    return _scale_result(_evaluate_unit(e, map(Base.Fix2(/, e.radius), xyz), d), e.scale, e.radius)
+end
+
 # Radial weights. Each recurrence below differentiates P̄ₙᵐ = α cos θ P̄ₙ₋₁ᵐ - γ P̄ₙ₋₂ᵐ.
 #
 # Irregular, with w = 1/r, (s, t, u) = r̂, ζ = s + it: Bₙ = wⁿ⁺¹ Āₙᵐ(u), Dₙ = w⁻¹ ∂Bₙ/∂u, and

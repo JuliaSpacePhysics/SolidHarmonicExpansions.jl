@@ -1,9 +1,20 @@
+const _FastReal = Union{Float32, Float64, Base.BitInteger}
+
+function _fast_inv_radius(radius)
+    radius isa _FastReal || return 0.0
+    r = Float64(radius)
+    r == 1.0 && return 1.0
+    inv_r = inv(r)
+    return isfinite(inv_r) && inv_r >= floatmin(Float64) ? inv_r : 0.0
+end
+
 struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA, R, A}
     normalization::N
     C::CA
     S::SA
     radius::R
     scale::A
+    inv_radius::Float64
     degree::Int
     order::Int
 
@@ -21,7 +32,7 @@ struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA
         _check_coefficients(C, degree, order)
         order > 0 && _check_coefficients(S, degree, order)
         return new{K, typeof(normalization), typeof(C), typeof(S), typeof(radius), typeof(scale)}(
-            normalization, C, S, radius, scale, degree, order
+            normalization, C, S, radius, scale, _fast_inv_radius(radius), degree, order
         )
     end
 end
