@@ -213,11 +213,29 @@ Base.@propagate_inbounds _step(g, st, recurrences, C, S, n, m) =
     return last(st)
 end
 
+# No second predecessor or derivative history contributes to the first step.
+# At n = m + 1, γ = 0 and Z = α * seed for both geometries.
+@inline function _first_radial_step(g::_RegularGeometry, seed, Z, m)
+    R = g.z * Z
+    return (R, seed, zero(R), zero(R)), (R, zero(Z), Z)
+end
+@inline function _first_radial_step(g::_IrregularGeometry, seed, Z, m)
+    B = g.uw * Z
+    return (B, seed, Z, zero(B)), (B, (2m + 2) * B, Z)
+end
+@inline function _first_radial_step(h::_Hessian, seed, Z, m)
+    history, weights = _first_radial_step(h.g, seed, Z, m)
+    W₄ = h.g isa _IrregularGeometry ? (2m + 2) * Z : zero(Z)
+    return (history..., zero(seed), zero(seed)), (weights..., W₄, zero(Z))
+end
+
 # Step order m alone to degree m + 1, where order m + 1 starts, so both share the loop.
 @inline function _pair_init(g, recurrences, C, S, m, seed₀, seed₁)
-    st₀ = _column_init(g, C, S, m, seed₀)
-    st₀ = @inbounds _step(g, st₀, recurrences, C, S, m + 1, m)
-    return st₀, _column_init(g, C, S, m + 1, seed₁)
+    _, sums = _column_init(g, C, S, m, seed₀)
+    α = first(_recurrence(recurrences, m + 1, m))
+    history, weights = _first_radial_step(g, seed₀, α * seed₀, m)
+    c, d = @inbounds _coef(C, m + 1, m), _sine(S, m + 1, m)
+    return (history, _add_terms(sums, c, d, weights)), _column_init(g, C, S, m + 1, seed₁)
 end
 
 @noinline function _column_pair(g, recurrences, C, S, m, N, seed₀, seed₁)
