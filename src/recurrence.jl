@@ -13,6 +13,7 @@ mutable struct RecurrenceTable
     const α::Vector{Float64}
     const γ::Vector{Float64}
     const σ::Vector{Float64}
+    const inv2n1::Vector{Float64}
     const degree::Int
 end
 
@@ -24,7 +25,8 @@ function RecurrenceTable(norm::Normalization, degree)
         α[i], γ[i] = recurrence(norm, Float64, n, m)
     end
     σ = [sectoral(norm, Float64, m) for m in 1:degree]
-    return RecurrenceTable(α, γ, σ, degree)
+    inv2n1 = [inv(Float64(2n - 1)) for n in 1:degree]
+    return RecurrenceTable(α, γ, σ, inv2n1, degree)
 end
 
 mutable struct RecurrenceCache{N <: Normalization}
@@ -78,6 +80,8 @@ function _recurrence_pair(tab::RecurrenceTable, n, m)
     return @inbounds (tab.α[i], tab.α[i + 1]), (tab.γ[i], tab.γ[i + 1])
 end
 _sectoral(tab::RecurrenceTable, m) = @inbounds tab.σ[m]
+_inv2n1(tab::RecurrenceTable, n) = @inbounds tab.inv2n1[n]
 
 _recurrence(t::_OnDemandRecurrences{T}, n, m) where {T} = recurrence(t.normalization, T, n, m)
 _sectoral(t::_OnDemandRecurrences{T}, m) where {T} = sectoral(t.normalization, T, m)
+_inv2n1(::_OnDemandRecurrences{T}, n) where {T} = inv(T(2n - 1))

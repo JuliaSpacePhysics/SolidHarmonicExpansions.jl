@@ -249,6 +249,9 @@ end
         e32 = kind(FullyNormalized, Float32.(C), Float32.(S))
         @test gradient(e32, x32) ≈ reference(kind, C, S, x32) rtol = 1.0e-6
     end
+    # zonal regular derivative on axis avoids 2z Q + Z cancellation at high degree
+    C_pole = zeros(N + 1); C_pole[end] = 1
+    @test gradient(Regular(Schmidt, C_pole), [0.0, 0.0, 1.0]) ≈ [0, 0, N] rtol = 1.0e-11
     # zonal models keep the full radial range: (1/0.945)³⁰⁰¹ and 1.06³⁰⁰⁰ ≈ 2²⁴⁵
     C = zeros(3001); C[1] = 1
     deg_before = (@atomic SolidHarmonicExpansions.FULLY_NORMALIZED_CACHE.table).degree
