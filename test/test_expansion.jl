@@ -191,8 +191,8 @@ end
         @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, x)
     end
 
-    # concurrent growth of a fresh table, against the same kernel on a separate, settled table
-    # (bitwise: on-demand constants take another code path, whose muladd contraction may differ)
+    # Compare concurrent growth with serial reads from a separate, settled table. Keep the normalization
+    # type identical for bitwise comparison because muladd contraction can differ.
     struct Racing <: SolidHarmonicExpansions.Normalization end
     const builds = Threads.Atomic{Int}(0)
     function SolidHarmonicExpansions.recurrence(::Racing, T, n, m)
@@ -204,12 +204,17 @@ end
     end
     SolidHarmonicExpansions.sectoral(::Racing, T, m) = SolidHarmonicExpansions.sectoral(FullyNormalized, T, m)
     SolidHarmonicExpansions.recurrence_cache(::Racing) = RACING_CACHE
-    RACING_CACHE = SolidHarmonicExpansions.RecurrenceCache(Racing())
     Ce, Se = Oracle.random_coefficients(300)
-    builds[] = 0
     degrees = shuffle(20:300)
-    res = fetch.([Threads.@spawn gradient(Irregular(Racing(), Ce, Se; degree = n), x) for n in degrees])
-    @test res == [gradient(Irregular(FullyNormalized, Ce, Se; degree = n), x) for n in degrees]
+    evaluate(n) = gradient(Irregular(Racing(), Ce, Se; degree = n), x)
+    RACING_CACHE = SolidHarmonicExpansions.RecurrenceCache(Racing())
+    evaluate(maximum(degrees))
+    reference = evaluate.(degrees)
+
+    RACING_CACHE = SolidHarmonicExpansions.RecurrenceCache(Racing())
+    builds[] = 0
+    res = fetch.([Threads.@spawn evaluate(n) for n in degrees])
+    @test res == reference
     # each build at least doubles the degree from 16, so duplicate builds would exceed 16 → 32 → … → 512
     @test builds[] <= 5
 end

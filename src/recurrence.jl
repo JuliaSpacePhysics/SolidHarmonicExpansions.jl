@@ -29,12 +29,19 @@ function RecurrenceTable(norm::Normalization, degree)
     return RecurrenceTable(α, γ, σ, inv2n1, degree)
 end
 
+# The kernel skips rescaling through this degree. Recheck the bound on Āₙᵐ before raising it.
+const _BASE_DEGREE = 16
+
 mutable struct RecurrenceCache{N <: Normalization}
     const normalization::N
     const growth_lock::ReentrantLock
+    const base::RecurrenceTable
     @atomic table::RecurrenceTable
 end
-RecurrenceCache(norm::Normalization) = RecurrenceCache(norm, ReentrantLock(), RecurrenceTable(norm, 16))
+function RecurrenceCache(norm::Normalization)
+    base = RecurrenceTable(norm, _BASE_DEGREE)
+    return RecurrenceCache(norm, ReentrantLock(), base, base)
+end
 
 recurrence_cache(::Normalization) = nothing
 const SCHMIDT_CACHE = RecurrenceCache(Schmidt)
@@ -66,9 +73,6 @@ _cached_table(::Nothing, degree, order) = nothing
     table.degree >= degree && return table
     return _should_cache(degree, order) ? _grow!(cache, degree) : nothing
 end
-
-@inline _cached_table(norm::Normalization, ::Type{T}, degree, order) where {T} =
-    T === Float64 ? _cached_table(recurrence_cache(norm), degree, order) : nothing
 
 function _recurrence(tab::RecurrenceTable, n, m)
     i = _recurrence_index(tab.degree, n, m)
