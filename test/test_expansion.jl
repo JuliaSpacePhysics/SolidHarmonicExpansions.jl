@@ -178,17 +178,22 @@ end
 @testitem "Allocation-free, type-stable and thread-safe" setup = [Oracle] begin
     using JET, StaticArrays
     using Random: shuffle
-    C, S = Oracle.random_coefficients(13)
     x = SA[1.1, -0.3, 0.7]
-    for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
-        e = @inferred kind(normalization, C, S)
-        gradient(e, x)
-        hessian(e, x)
-        @test (@allocated gradient(e, x)) == 0
-        @test (@allocated hessian(e, x)) == 0
-        @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, x)
-        @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
-        @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, x)
+    for N in (13, 33)
+        C, S = Oracle.random_coefficients(N)
+        for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
+            e = @inferred kind(normalization, C, S)
+            e(x)
+            gradient(e, x)
+            hessian(e, x)
+            @test (@allocated e(x)) == 0
+            @test (@allocated gradient(e, x)) == 0
+            @test (@allocated hessian(e, x)) == 0
+            @test_opt target_modules = (SolidHarmonicExpansions,) e(x)
+            @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, x)
+            @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
+            @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, x)
+        end
     end
 
     # Compare concurrent growth with serial reads from a separate, settled table. Keep the normalization
@@ -271,4 +276,48 @@ end
         e = kind(FullyNormalized, C, S)
         @test gradient(e, x) ≈ gradient(e, big.(x)) rtol = 1.0e-13
     end
+end
+
+@testitem "Low-degree packed evaluator boundaries and fallbacks" setup = [Oracle] begin
+    using StaticArrays
+    C33, S33 = Oracle.random_coefficients(33; rng_seed = 3)
+    S33[:, 1] .= NaN
+    x = SA[0.55, -0.15, 0.35]
+
+    for normalization in (Schmidt, FullyNormalized), kind in (Regular, Irregular)
+        for degree in (0, 1, 2, 3, 16, 32, 33)
+            for order in unique((0, min(1, degree), max(0, degree - 1), degree))
+                e = order == 0 ? kind(normalization, C33[1:(degree + 1), 1]) :
+                    kind(normalization, C33, S33; degree, order)
+                V, g = value_and_gradient(e, x)
+                V_ref, g_ref = value_and_gradient(e, big.(x))
+                @test V ≈ Float64(V_ref) rtol = 1.0e-12
+                @test g ≈ Float64.(g_ref) rtol = 1.0e-12
+                @test e(x) ≈ Float64(V_ref) rtol = 1.0e-12
+            end
+        end
+    end
+
+    # Float32 coefficients pack and evaluate in Float64
+    C16, S16 = Oracle.random_coefficients(16)
+    e32 = Irregular(FullyNormalized, Float32.(C16), Float32.(S16))
+    V32, g32 = value_and_gradient(e32, Float32.(x))
+    Vref, gref = value_and_gradient(Irregular(FullyNormalized, C16, S16), big.(Float32.(x)))
+    @test V32 ≈ Float64(Vref) rtol = 1.0e-6
+    @test g32 ≈ Float64.(gref) rtol = 1.0e-6
+
+    # Kelvin safe-radius fallback for Irregular (r² outside (1e-14, 1e14))
+    e16 = Irregular(Schmidt, C16, S16)
+    for pt in (SA[1.0e-10, 2.0e-10, -3.0e-10], SA[1.0e10, -2.0e10, 3.0e10])
+        V, g = value_and_gradient(e16, pt)
+        V_ref, g_ref = value_and_gradient(e16, big.(pt))
+        @test V ≈ Float64(V_ref) rtol = 1.0e-12
+        @test g ≈ Float64.(g_ref) rtol = 1.0e-12
+        @test e16(pt) ≈ Float64(V_ref) rtol = 1.0e-12
+    end
+
+    # Extreme radius fallback in reciprocal scaling
+    e_big_r = Irregular(Schmidt, [1.0, 0.0, 0.2]; radius = 1.0e308)
+    x_big = SA[1.5e308, 0.0, 0.0]
+    @test e_big_r(x_big) ≈ 1.0 / 1.5 + 0.2 * (-0.5) / 1.5^3 rtol = 1.0e-13
 end

@@ -7,8 +7,9 @@ export gradient, value_and_gradient, hessian, value_gradient_and_hessian, Spheri
 
 include("conventions.jl")
 include("recurrence.jl")
-include("expansion.jl")
 include("lanes.jl")
+include("lowdegree.jl")
+include("expansion.jl")
 include("kernel.jl")
 include("api.jl")
 

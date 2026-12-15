@@ -43,8 +43,12 @@ _extract(::Val, r) = r
     return _extract(d, _sum_orders(g, tab, C, S, degree, order, _range(K, degree, order)...))
 end
 
-# `d` is Val(0) for V, Val(1) for (V, ∇V), or Val(2) for (V, ∇V, ∇∇V).
-@inline function _evaluate_unit(e::SolidHarmonicExpansion, (ξ₁, ξ₂, ξ₃), d::Val)
+# Keep the Pines fallback out of line when the packed low-degree kernel can handle the call.
+@noinline function _evaluate_pines_cold(e::SolidHarmonicExpansion, xyz, d::Val)
+    return _evaluate_pines(e, xyz, d)
+end
+
+@inline function _evaluate_pines(e::SolidHarmonicExpansion, (ξ₁, ξ₂, ξ₃), d::Val)
     (; normalization, C, S, degree, order) = e
     W = _working_type(typeof(ξ₁), typeof(ξ₂), typeof(ξ₃), eltype(C), eltype(S))
     K = _constant_type(W)
@@ -55,6 +59,47 @@ end
         return _extract(d, _sum_orders(g, cache.base, C, S, degree, order, true, true, nothing))
     end
     return _evaluate_general(g, normalization, K, cache, C, S, degree, order, d)
+end
+
+@inline function _evaluate_packed(::Regular, p::_PackedCheb, ξ₁::Float64, ξ₂::Float64, ξ₃::Float64, d::Val)
+    return _extract(d, _eval_cheb(p, ξ₁, ξ₂, ξ₃))
+end
+
+# Kelvin inversion: V_irr(x) = w V_reg(w² x) with w = 1/|x|.
+# Guard r² ∈ (1e-14, 1e14) so |w² x|^32 stays well within Float64 range; fall back outside.
+@inline function _evaluate_packed(e::Irregular, p::_PackedCheb, ξ₁::Float64, ξ₂::Float64, ξ₃::Float64, d::Val)
+    r² = _radius_squared(ξ₁, ξ₂, ξ₃)
+    if (r² > 1.0e-14) & (r² < 1.0e14)
+        w² = inv(r²)
+        w = sqrt(w²)
+        y₁, y₂, y₃ = w² * ξ₁, w² * ξ₂, w² * ξ₃
+        d === Val(0) && return w * first(_eval_cheb(p, y₁, y₂, y₃))
+        vr, gr = _eval_cheb(p, y₁, y₂, y₃)
+        α = muladd(2.0, muladd(y₁, gr[1], muladd(y₂, gr[2], y₃ * gr[3])), vr)
+        w³ = w * w²
+        wα = w * α
+        return w * vr, SVector(
+            muladd(w³, gr[1], -wα * y₁),
+            muladd(w³, gr[2], -wα * y₂),
+            muladd(w³, gr[3], -wα * y₃),
+        )
+    end
+    return _evaluate_pines_cold(e, (ξ₁, ξ₂, ξ₃), d)
+end
+
+# `d` is Val(0) for V, Val(1) for (V, ∇V), or Val(2) for (V, ∇V, ∇∇V).
+@inline function _evaluate_unit(e::SolidHarmonicExpansion, (ξ₁, ξ₂, ξ₃), d::Val)
+    if d !== Val(2)
+        W = _working_type(typeof(ξ₁), typeof(ξ₂), typeof(ξ₃), eltype(e.C), eltype(e.S))
+        if W === Float64 && ξ₁ isa Float64 && ξ₂ isa Float64 && ξ₃ isa Float64
+            packed = e.packed
+            if packed !== nothing && !(d === Val(0) && packed.degree > 24)
+                return _evaluate_packed(e, packed, ξ₁, ξ₂, ξ₃, d)
+            end
+            return _evaluate_pines_cold(e, (ξ₁, ξ₂, ξ₃), d)
+        end
+    end
+    return _evaluate_pines(e, (ξ₁, ξ₂, ξ₃), d)
 end
 
 @inline _scale_result(V, scale, radius) = scale * V

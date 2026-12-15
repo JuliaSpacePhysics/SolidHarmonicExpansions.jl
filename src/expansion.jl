@@ -17,6 +17,7 @@ struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA
     inv_radius::Float64
     degree::Int
     order::Int
+    packed::Union{Nothing, _PackedCheb}
 
     function SolidHarmonicExpansion{K}(
             normalization::Normalization, C::AbstractMatrix, S::AbstractMatrix;
@@ -26,13 +27,15 @@ struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA
         degree >= 0 || throw(ArgumentError("degree must be non-negative, got $degree"))
         order >= 0 || throw(ArgumentError("order must be non-negative, got $order"))
         radius > zero(radius) || throw(ArgumentError("radius must be positive, got $radius"))
-        order = min(order, degree)
+        deg = Int(degree)
+        ord = min(Int(order), deg)
         eltype(C) <: Number && eltype(S) <: Number ||
             throw(ArgumentError("coefficient element types must be numbers, got $(eltype(C)) and $(eltype(S))"))
-        _check_coefficients(C, degree, order)
-        order > 0 && _check_coefficients(S, degree, order)
+        _check_coefficients(C, deg, ord)
+        ord > 0 && _check_coefficients(S, deg, ord)
+        packed = _maybe_pack(normalization, C, S, deg, ord)
         return new{K, typeof(normalization), typeof(C), typeof(S), typeof(radius), typeof(scale)}(
-            normalization, C, S, radius, scale, _fast_inv_radius(radius), degree, order
+            normalization, C, S, radius, scale, _fast_inv_radius(radius), deg, ord, packed
         )
     end
 end
@@ -61,7 +64,7 @@ for `(r/radius)^n`. Evaluate the potential with `e(x)`, and derivatives with
 [`gradient`](@ref), [`value_and_gradient`](@ref), [`hessian`](@ref), or
 [`value_gradient_and_hessian`](@ref). `scale` multiplies the potential.
 
-The expansion retains references to the cosine and sine coefficients `C` and `S`.
+Do not mutate the cosine and sine coefficient matrices `C` and `S` after construction.
 Rows start at degree zero and columns at order zero; the sine coefficients at
 order zero are ignored.
 
