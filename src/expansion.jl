@@ -74,3 +74,21 @@ function Base.show(io::IO, e::SolidHarmonicExpansion)
     isone(e.scale) || print(io, ", scale = ", e.scale)
     return print(io, ")")
 end
+
+"""
+    SphericalPoint(r, θ, φ)
+
+Radius `r` (non-negative), colatitude `θ` and east longitude `φ` (angles in radians).
+Gradient components are ordered outward, south, east. At either pole,
+`φ` sets the orientation of the tangent basis.
+"""
+struct SphericalPoint{R, T <: Real}
+    r::R
+    θ::T
+    φ::T
+    function SphericalPoint(r, θ::Real, φ::Real)
+        r < zero(r) && throw(ArgumentError("radius must be non-negative, got $r"))
+        θ′, φ′ = promote(float(θ), float(φ))
+        return new{typeof(r), typeof(θ′)}(r, θ′, φ′)
+    end
+end

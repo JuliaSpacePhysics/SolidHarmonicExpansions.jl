@@ -44,13 +44,10 @@ _extract(::Val, r) = r
 end
 
 # `d` is Val(0) for V, Val(1) for (V, ∇V), or Val(2) for (V, ∇V, ∇∇V).
-@inline function _evaluate(e::SolidHarmonicExpansion, (x, y, z), d::Val{D}) where {D}
-    (; normalization, C, S, radius, scale, degree, order) = e
-    W = _working_type(typeof(x), typeof(y), typeof(z), typeof(radius), eltype(C), eltype(S))
-    K = _constant_type(W)
-    # Normalize at the working precision before rounding any coordinates.
-    inv_r = inv(one(W) * radius)
-    g = _wrap_geometry(_geometry(e, convert(W, x * inv_r), convert(W, y * inv_r), convert(W, z * inv_r)), d)
+@inline function _evaluate_kernel(e, inv_r, geometry, d::Val{D}) where {D}
+    (; normalization, C, S, scale, degree, order) = e
+    K = _constant_type(_coord_type(geometry))
+    g = _wrap_geometry(geometry, d)
     # Using the base table avoids an atomic load, GC frame, and rescaling (Āₙᵐ ≤ 10⁶).
     cache = K === Float64 ? recurrence_cache(normalization) : nothing
     res = if cache !== nothing && degree <= _BASE_DEGREE
@@ -63,6 +60,39 @@ end
     sr = scale * inv_r
     D == 1 && return scale * V, sr * ∇V
     return scale * V, sr * ∇V, (sr * inv_r) * res[3]
+end
+
+@inline function _working_scale(e, x, y, z)
+    W = _working_type(typeof(x), typeof(y), typeof(z), typeof(e.radius), eltype(e.C), eltype(e.S))
+    return W, inv(one(W) * e.radius)
+end
+
+function _xyz(x)
+    length(x) == 3 || throw(DimensionMismatch("position must have 3 components, got $(length(x))"))
+    i = firstindex(x)
+    return @inbounds float(x[i]), float(x[i + 1]), float(x[i + 2])
+end
+
+@inline function _evaluate(e::SolidHarmonicExpansion, position, d::Val)
+    x, y, z = _xyz(position)
+    W, inv_r = _working_scale(e, x, y, z)
+    g = _geometry(e, convert(W, x * inv_r), convert(W, y * inv_r), convert(W, z * inv_r))
+    return _evaluate_kernel(e, inv_r, g, d)
+end
+
+@inline function _evaluate(e::SolidHarmonicExpansion, p::SphericalPoint, d::Val{D}) where {D}
+    W, inv_r = _working_scale(e, p.r, p.θ, p.φ)
+    # Near a pole, rounding cosθ to ±1 before promotion loses the colatitude.
+    sinθ, cosθ = sincos(convert(W, p.θ))
+    sinφ, cosφ = sincos(convert(W, p.φ))
+    s, t, u = sinθ * cosφ, sinθ * sinφ, cosθ
+    g = _spherical_geometry(e, convert(W, p.r * inv_r), s, t, u)
+    res = _evaluate_kernel(e, inv_r, g, d)
+    D == 0 && return res
+    Q = SMatrix{3, 3}(s, cosθ * cosφ, -sinφ, t, cosθ * sinφ, cosφ, u, -sinθ, zero(sinθ))
+    V, ∇V = res
+    D == 1 && return V, Q * ∇V
+    return V, Q * ∇V, Q * res[3] * transpose(Q)
 end
 
 # Radial weights. Each recurrence below differentiates P̄ₙᵐ = α cos θ P̄ₙ₋₁ᵐ - γ P̄ₙ₋₂ᵐ.
@@ -105,14 +135,21 @@ struct _RegularGeometry{T}
     q::T
 end
 
+_coord_type(::_IrregularGeometry{T}) where {T} = T
+_coord_type(::_RegularGeometry{T}) where {T} = T
+
 _radius_squared(x, y, z) = muladd(x, x, muladd(y, y, z * z))
+
+_irregular_geometry(s, t, u, w) = _IrregularGeometry(s, t, u, w, u * w, w * w)
 
 function _geometry(::Irregular, x, y, z)
     w = inv(sqrt(_radius_squared(x, y, z)))
-    u = z * w
-    return _IrregularGeometry(x * w, y * w, u, w, u * w, w * w)
+    return _irregular_geometry(x * w, y * w, z * w, w)
 end
 _geometry(::Regular, x, y, z) = _RegularGeometry(x, y, z, _radius_squared(x, y, z))
+
+_spherical_geometry(::Irregular, ρ, s, t, u) = _irregular_geometry(s, t, u, inv(ρ))
+_spherical_geometry(::Regular, ρ, s, t, u) = _RegularGeometry(ρ * s, ρ * t, ρ * u, ρ * ρ)
 
 _ζ(g::_IrregularGeometry) = (g.s, g.t)
 _ζ(g::_RegularGeometry) = (g.x, g.y)

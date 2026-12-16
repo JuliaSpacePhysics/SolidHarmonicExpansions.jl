@@ -3,16 +3,16 @@
 
 Compute the potential and its [`gradient`](@ref) at `x` in one pass.
 """
-@inline value_and_gradient(e::SolidHarmonicExpansion, x) = _evaluate(e, _xyz(x), Val(1))
+@inline value_and_gradient(e::SolidHarmonicExpansion, x) = _evaluate(e, x, Val(1))
 
 """
     value_gradient_and_hessian(e, x) -> (V, ∇V, ∇∇V)
 
 Compute the potential, its gradient and its Hessian in one pass.
 """
-@inline value_gradient_and_hessian(e::SolidHarmonicExpansion, x) = _evaluate(e, _xyz(x), Val(2))
+@inline value_gradient_and_hessian(e::SolidHarmonicExpansion, x) = _evaluate(e, x, Val(2))
 
-@inline (e::SolidHarmonicExpansion)(x) = _evaluate(e, _xyz(x), Val(0))
+@inline (e::SolidHarmonicExpansion)(x) = _evaluate(e, x, Val(0))
 Base.broadcastable(e::SolidHarmonicExpansion) = Ref(e)
 
 """
@@ -32,45 +32,3 @@ Second derivatives of the potential as a symmetric, traceless 3×3 matrix. For a
 basis (outward, south, east).
 """
 @inline hessian(e::SolidHarmonicExpansion, x) = last(value_gradient_and_hessian(e, x))
-
-"""
-    SphericalPoint(r, θ, φ)
-
-Radius `r`, colatitude `θ` and east longitude `φ` (angles in radians).
-Gradient components are ordered outward, south, east. At either pole,
-`φ` sets the orientation of the tangent basis.
-"""
-struct SphericalPoint{R, T <: Real}
-    r::R
-    θ::T
-    φ::T
-end
-SphericalPoint(r, θ::Real, φ::Real) = SphericalPoint(r, promote(float(θ), float(φ))...)
-
-@inline function _spherical_frame(p::SphericalPoint)
-    sinθ, cosθ = sincos(p.θ)
-    sinφ, cosφ = sincos(p.φ)
-    r̂ = SVector(sinθ * cosφ, sinθ * sinφ, cosθ)
-    Q = SMatrix{3, 3}(r̂[1], cosθ * cosφ, -sinφ, r̂[2], cosθ * sinφ, cosφ, r̂[3], -sinθ, zero(sinθ))
-    return p.r * r̂, Q
-end
-
-@inline (e::SolidHarmonicExpansion)(p::SphericalPoint) = e(first(_spherical_frame(p)))
-
-@inline function value_and_gradient(e::SolidHarmonicExpansion, p::SphericalPoint)
-    x, Q = _spherical_frame(p)
-    V, g = value_and_gradient(e, x)
-    return V, Q * g
-end
-
-@inline function value_gradient_and_hessian(e::SolidHarmonicExpansion, p::SphericalPoint)
-    x, Q = _spherical_frame(p)
-    V, g, H = value_gradient_and_hessian(e, x)
-    return V, Q * g, Q * H * Q'
-end
-
-function _xyz(x)
-    length(x) == 3 || throw(DimensionMismatch("position must have 3 components, got $(length(x))"))
-    i = firstindex(x)
-    return @inbounds float(x[i]), float(x[i + 1]), float(x[i + 2])
-end

@@ -87,19 +87,33 @@ end
         @test V ≈ cos(θ) / r^2
         @test -∇V ≈ [2cos(θ), sin(θ), 0] / r^3 atol = 1.0e-15
     end
-    # general field: components are projections of the Cartesian gradient
+    θ32 = 0.0002f0
+    @test e(SphericalPoint(1, θ32, 0f0)) ≈ cos(Float64(θ32)) rtol = 1.0e-14
+
+    # V = x has a fixed Cartesian gradient even at the origin and on the axis.
+    linear = Regular(Schmidt, [0.0 0.0; 0.0 1.0], zeros(2, 2))
+    for (r, θ, φ) in ((0.0, 0.7, 1.3), (1.0, 0.0, 0.4), (1.0, π, -2.0))
+        @test gradient(linear, SphericalPoint(r, θ, φ)) ≈
+            SA[sin(θ) * cos(φ), cos(θ) * cos(φ), -sin(φ)] atol = 1.0e-15
+    end
+
+    # Project the Cartesian gradient and Hessian into the local basis.
     C, S = Oracle.random_coefficients(8)
-    e = Irregular(Schmidt, C, S; radius = 2)
     r, θ, φ = 3.1, 1.2, -0.4
     x = r * SA[sin(θ) * cos(φ), sin(θ) * sin(φ), cos(θ)]
-    g = gradient(e, x)
     basis = SA[sin(θ)*cos(φ) sin(θ)*sin(φ) cos(θ); cos(θ)*cos(φ) cos(θ)*sin(φ) -sin(θ); -sin(φ) cos(φ) 0]
     p = SphericalPoint(r, θ, φ)
-    @test gradient(e, p) ≈ basis * g rtol = 1.0e-14
-    @test e(p) ≈ e(x) rtol = 1.0e-14
-    @test hessian(e, p) ≈ basis * hessian(e, x) * basis' rtol = 1.0e-14
-    @test (@allocated gradient(e, p)) == 0
-    @test (@allocated hessian(e, p)) == 0
+    for kind in (Irregular, Regular)
+        ek = kind(Schmidt, C, S; radius = 2)
+        V, g_local, H_local = value_gradient_and_hessian(ek, p)
+        @test V ≈ ek(x) rtol = 1.0e-14
+        @test g_local ≈ basis * gradient(ek, x) rtol = 1.0e-14
+        @test H_local ≈ basis * hessian(ek, x) * basis' rtol = 1.0e-14
+        @test ek(p) ≈ V rtol = 1.0e-14
+        @test gradient(ek, p) ≈ g_local rtol = 1.0e-14
+        @test (@allocated gradient(ek, p)) == 0
+        @test (@allocated hessian(ek, p)) == 0
+    end
 end
 
 @testitem "Coefficient layouts and element types" setup = [Oracle] begin
