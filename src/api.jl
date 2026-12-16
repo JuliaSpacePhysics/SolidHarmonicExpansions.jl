@@ -4,7 +4,7 @@
 Compute the potential and its [`gradient`](@ref) at `x` in one pass.
 """
 @inline function value_and_gradient(e::SolidHarmonicExpansion, x)
-    V, ∇V = _evaluate(e, map(Base.Fix2(/, e.radius), _xyz(x)), identity)
+    V, ∇V = _evaluate_unit(e, map(Base.Fix2(/, e.radius), _xyz(x)), Val(1))
     return e.scale * V, e.scale * (∇V / e.radius)
 end
 
@@ -14,11 +14,11 @@ end
 Compute the potential, its gradient and its Hessian in one pass.
 """
 @inline function value_gradient_and_hessian(e::SolidHarmonicExpansion, x)
-    V, ∇V, H = _evaluate(e, map(Base.Fix2(/, e.radius), _xyz(x)), _Hessian)
+    V, ∇V, H = _evaluate_unit(e, map(Base.Fix2(/, e.radius), _xyz(x)), Val(2))
     return e.scale * V, e.scale * (∇V / e.radius), e.scale * (H / e.radius^2)
 end
 
-@inline (e::SolidHarmonicExpansion)(x) = first(value_and_gradient(e, x))
+@inline (e::SolidHarmonicExpansion)(x) = e.scale * _evaluate_unit(e, map(Base.Fix2(/, e.radius), _xyz(x)), Val(0))
 Base.broadcastable(e::SolidHarmonicExpansion) = Ref(e)
 
 """
@@ -60,6 +60,8 @@ function _spherical_frame(p::SphericalPoint)
     Q = SMatrix{3, 3}(r̂[1], cosθ * cosφ, -sinφ, r̂[2], cosθ * sinφ, cosφ, r̂[3], -sinθ, zero(sinθ))
     return p.r * r̂, Q
 end
+
+@inline (e::SolidHarmonicExpansion)(p::SphericalPoint) = e(first(_spherical_frame(p)))
 
 @inline function value_and_gradient(e::SolidHarmonicExpansion, p::SphericalPoint)
     x, Q = _spherical_frame(p)

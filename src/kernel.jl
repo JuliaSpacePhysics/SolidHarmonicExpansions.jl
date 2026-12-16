@@ -30,20 +30,31 @@ _constant_type(::Type) = Float64
     return _sum_orders(g, recurrences, C, S, N, M, _range(K, N, M)...)
 end
 
-# `mode` is `identity` for (V, ∇V) or `_Hessian` for (V, ∇V, ∇∇V).
-@inline function _evaluate(e::SolidHarmonicExpansion, (ξ₁, ξ₂, ξ₃), mode)
+_wrap_geometry(g, ::Val) = g
+_wrap_geometry(g, ::Val{2}) = _Hessian(g)
+_extract(::Val{0}, r) = first(r)
+_extract(::Val, r) = r
+
+# Keep the extended-range and cache-growth path out of line so low-degree calls stay compact.
+# Specializing on `d::Val` lets Val(0) calls still dead-code-eliminate gradients across @noinline.
+@noinline function _evaluate_general(g, normalization, ::Type{K}, cache, C, S, degree, order, d::Val) where {K}
+    tab = _cached_table(cache, degree, order)
+    tab === nothing && return _extract(d, _evaluate_ondemand(g, normalization, K, C, S, degree, order))
+    return _extract(d, _sum_orders(g, tab, C, S, degree, order, _range(K, degree, order)...))
+end
+
+# `d` is Val(0) for V, Val(1) for (V, ∇V), or Val(2) for (V, ∇V, ∇∇V).
+@inline function _evaluate_unit(e::SolidHarmonicExpansion, (ξ₁, ξ₂, ξ₃), d::Val)
     (; normalization, C, S, degree, order) = e
     W = _working_type(typeof(ξ₁), typeof(ξ₂), typeof(ξ₃), eltype(C), eltype(S))
     K = _constant_type(W)
-    g = mode(_geometry(e, convert(W, ξ₁), convert(W, ξ₂), convert(W, ξ₃)))
+    g = _wrap_geometry(_geometry(e, convert(W, ξ₁), convert(W, ξ₂), convert(W, ξ₃)), d)
     # Using the base table avoids an atomic load, GC frame, and rescaling (Āₙᵐ ≤ 10⁶).
     cache = K === Float64 ? recurrence_cache(normalization) : nothing
     if cache !== nothing && degree <= _BASE_DEGREE
-        return _sum_orders(g, cache.base, C, S, degree, order, true, true, nothing)
+        return _extract(d, _sum_orders(g, cache.base, C, S, degree, order, true, true, nothing))
     end
-    tab = _cached_table(cache, degree, order)
-    tab === nothing && return _evaluate_ondemand(g, normalization, K, C, S, degree, order)
-    return _sum_orders(g, tab, C, S, degree, order, _range(K, degree, order)...)
+    return _evaluate_general(g, normalization, K, cache, C, S, degree, order, d)
 end
 
 # Radial weights. Each recurrence below differentiates P̄ₙᵐ = α cos θ P̄ₙ₋₁ᵐ - γ P̄ₙ₋₂ᵐ.
