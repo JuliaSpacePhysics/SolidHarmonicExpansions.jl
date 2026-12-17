@@ -227,18 +227,6 @@ _scalar_k(::_RegularGeometry, recurrences::_OnDemandRecurrences{T}, n, m) where 
     (T(n - m) * T(n + m)) * _inv2n1(recurrences, n)
 _scalar_k(h::_Hessian, recurrences, n, m) = _scalar_k(h.g, recurrences, n, m)
 
-_pair_k_init(::_IrregularGeometry, m) = _Lanes(2m + 3, 2m + 4)  # n + 1 + m at n = m + 2
-_pair_k_init(::_RegularGeometry, m) = _Lanes(4m + 4, 2m + 3)    # n² - m² at n = m + 2
-_pair_k_init(h::_Hessian, m) = _pair_k_init(h.g, m)
-
-_pair_k_val(::_IrregularGeometry, tab, k, n) = k
-_pair_k_val(::_RegularGeometry, tab, k, n) = k * _inv2n1(tab, n)
-_pair_k_val(h::_Hessian, tab, k, n) = _pair_k_val(h.g, tab, k, n)
-
-_pair_k_next(::_IrregularGeometry, k, n) = k + _Lanes(1.0)
-_pair_k_next(::_RegularGeometry, k, n) = k + _Lanes(2n + 1)
-_pair_k_next(h::_Hessian, k, n) = _pair_k_next(h.g, k, n)
-
 Base.@propagate_inbounds _step(g, st, recurrences, C, S, n, m) =
     _column_step(g, st, _recurrence(recurrences, n, m), _coef(C, n, m), _sine(S, n, m), _scalar_k(g, recurrences, n, m))
 
@@ -291,13 +279,12 @@ end
     )
     st₀, st₁ = _pair_init(g, tab, C, S, m, seed₀, seed₁)
     st = map((a, b) -> map(_Lanes, a, b), st₀, st₁)
-    k = _pair_k_init(g, m)
     @inbounds for n in (m + 2):N
         αγ = map(p -> _Lanes(p...), _recurrence_pair(tab, n, m))
         c = _Lanes(_coef(C, n, m), _coef(C, n, m + 1))
         d = _Lanes(_sine(S, n, m), _coef(S, n, m + 1))
-        st = _column_step(g, st, αγ, c, d, _pair_k_val(g, tab, k, n))
-        k = _pair_k_next(g, k, n)
+        k = _Lanes(_scalar_k(g, tab, n, m), _scalar_k(g, tab, n, m + 1))
+        st = _column_step(g, st, αγ, c, d, k)
     end
     sums = last(st)
     return map(x -> _lane(x, 1), sums), map(x -> _lane(x, 2), sums)
