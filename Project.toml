@@ -1,6 +1,6 @@
 name = "SolidHarmonicExpansions"
 uuid = "9213358b-0c38-4155-b0ee-dfb330cf6c07"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Beforerr <zzj956959688@gmail.com> and contributors"]
 
 [workspace]
