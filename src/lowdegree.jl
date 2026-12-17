@@ -8,7 +8,7 @@ _cheb_neg_gamma(n, m) = -4 * (n - 1 - m) * (n - 1 + m) / ((2n - 3) * (2n - 1))
 # Mutable so calls pass a pointer rather than copying `snapshot`'s fields.
 mutable struct PackedExpansion{E <: SolidHarmonicExpansion}
     const snapshot::E
-    const terms::Vector{NTuple{4, _Lanes}}
+    const terms::Vector{NTuple{2, _Lanes{4}}}
     const nγ::Vector{Float64}
     const order::Int
 end
@@ -61,21 +61,21 @@ function pack(e::SolidHarmonicExpansion{K}) where {K}
         end
     end
 
-    terms = Vector{NTuple{4, _Lanes}}(undef, _term_count(N, M_eval))
+    terms = Vector{NTuple{2, _Lanes{4}}}(undef, _term_count(N, M_eval))
     nγ = zeros(length(terms))
     i = 1
     @inbounds for m in 0:M_eval
         for n in m:N
             n >= m + 2 && (nγ[i] = _cheb_neg_gamma(n, m))
-            v = _coef(a, n, m)
-            x, y, z = _grad_coeffs_cheb(a, n, m)
-            terms[i] = (_Lanes(real(v), real(x)), _Lanes(real(y), real(z)),
-                        _Lanes(imag(v), imag(x)), _Lanes(imag(y), imag(z)))
+            coeffs = (_coef(a, n, m), _grad_coeffs_cheb(a, n, m)...)
+            terms[i] = (_Lanes(map(real, coeffs)...), _Lanes(map(imag, coeffs)...))
             i += 1
         end
     end
     return PackedExpansion(snapshot, terms, nγ, M_eval)
 end
+
+@inline _add_cheb_term(R, term, sums) = map((a, b) -> muladd(R, a, b), term, sums)
 
 @inline function _cheb_column(terms, nγ, i, len, z2, q)
     sums = @inbounds terms[i]
@@ -89,22 +89,20 @@ end
     return sums
 end
 
-@inline _add_cheb_term(R, term, sums) = map((a, b) -> muladd(R, a, b), term, sums)
-
+# Order m = 0 has no sine part; LLVM drops the unused imaginary sums after inlining.
 @inline function _eval_cheb(terms, nγ, N, M, x, y, z, q)
     z2 = 2z
-    vx, yz, _, _ = _cheb_column(terms, nγ, 1, N + 1, z2, q)
+    acc, _ = _cheb_column(terms, nγ, 1, N + 1, z2, q)
     i = N + 2
     E, F = x, y
     for m in 1:M
         len = N + 1 - m
-        cvx, cyz, svx, syz = _cheb_column(terms, nγ, i, len, z2, q)
+        c, s = _cheb_column(terms, nγ, i, len, z2, q)
         i += len
-        vx = muladd(E, cvx, muladd(F, svx, vx))
-        yz = muladd(E, cyz, muladd(F, syz, yz))
+        acc = muladd(E, c, muladd(F, s, acc))
         E, F = _next_power(E, F, x, y)
     end
-    return _lane(vx, 1), SVector(_lane(vx, 2), _lane(yz, 1), _lane(yz, 2))
+    return _lane(acc, 1), SVector(_lane(acc, 2), _lane(acc, 3), _lane(acc, 4))
 end
 
 @inline _evaluate_kernel(p::PackedExpansion, g, d::Val) = _evaluate_kernel(p.snapshot, g, d)

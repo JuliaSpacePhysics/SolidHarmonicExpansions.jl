@@ -20,5 +20,8 @@ Two kernels, deliberately not merged:
   evaluation is load-bound.
 - Cartesian monomials: O(N³) terms, competitive only for N ≤ 3.
 
+Both kernels use explicit SIMD via `_Lanes{W}` (`src/lanes.jl`): W = 2 for column pairs, W = 4 for `(V, ∂ₓV, ∂ᵧV, ∂_zV)`. 
+Plain `NTuple` relies on SLP vectorization, which regresses under minor inlining changes.
+
 Single-point packed evaluation is near the load-port floor; larger gains require batching
 points across SIMD lanes.
