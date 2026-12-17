@@ -16,7 +16,7 @@
 # for high degrees, so run and return in Float64. Non-float types (e.g. Dual)
 # use Float64 recurrence constants.
 
-_unitless(::Type{T}) where {T <: AbstractFloat} = T
+_unitless(::Type{T}) where {T <: AbstractFloat} = T  # one(BigFloat) allocates
 _unitless(::Type{T}) where {T} = typeof(one(T))
 _working_type(Ts::Type...) = promote_type(Float64, map(_unitless, Ts)...)
 _constant_type(::Type{T}) where {T <: AbstractFloat} = T
