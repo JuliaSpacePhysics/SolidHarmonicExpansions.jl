@@ -90,7 +90,8 @@ end
 end
 
 # Order m = 0 has no sine part; LLVM drops the unused imaginary sums after inlining.
-@inline function _eval_cheb(terms, nγ, N, M, x, y, z, q)
+# Out of line so every caller chain (function × position type × model) shares one compiled
+@noinline function _cheb_sum(terms, nγ, N, M, x, y, z, q)
     z2 = 2z
     acc, _ = _cheb_column(terms, nγ, 1, N + 1, z2, q)
     i = N + 2
@@ -102,6 +103,11 @@ end
         acc = muladd(E, c, muladd(F, s, acc))
         E, F = _next_power(E, F, x, y)
     end
+    return acc.v
+end
+
+@inline function _eval_cheb(terms, nγ, N, M, x, y, z, q)
+    acc = _Lanes{4}(_cheb_sum(terms, nγ, N, M, x, y, z, q))
     return _lane(acc, 1), SVector(_lane(acc, 2), _lane(acc, 3), _lane(acc, 4))
 end
 

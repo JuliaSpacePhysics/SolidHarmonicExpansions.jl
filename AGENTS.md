@@ -19,6 +19,9 @@ Two kernels, deliberately not merged:
 - Even–odd two-step recurrence or two-column pairing: helps only at N ≳ 36; at N ≤ 13
   evaluation is load-bound.
 - Cartesian monomials: O(N³) terms, competitive only for N ≤ 3.
+- Skipping degree N (feeds only V) in Regular `gradient`: 5–14% faster at N ≤ 13, but needs
+  its own caller chain, costing either ~10 ms first-call latency (inlined core) or ~1 ns on
+  `value_and_gradient` (core shared out of line).
 
 Both kernels use explicit SIMD via `_Lanes{W}` (`src/lanes.jl`): W = 2 for column pairs, W = 4 for `(V, ∂ₓV, ∂ᵧV, ∂_zV)`. 
 Plain `NTuple` relies on SLP vectorization, which regresses under minor inlining changes.
