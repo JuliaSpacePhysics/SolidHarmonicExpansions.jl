@@ -115,10 +115,9 @@ end
 #             + (2xᵢ F_q + δᵢ₃ F_z) ∂ⱼΨ + (i ↔ j) + F ∂ᵢ∂ⱼΨ.
 # Regular carries (R, Q, β R₋, Q_q, β Q₋) — since [∂/∂q, ∂/∂z|_{x,y}] = 0, ∂Q/∂z|_{x,y} =
 # 2z Q_q + Q_z = β Q₋ — and drops Hzz via tr(H) = 0.
-# Irregular has F = wᵏ Āₙᵐ(u) times w⁻ᵐ from ζ; it adds Eₙ = w⁻¹ ∂Dₙ/∂u and weight kD
-# (dropping k²B via tr(H) = 0 in _finish), from which
-#   F_q ∝ kB + uwD,  F_qq ∝ k(k + 2)B + (2k + 3)uwD + u²w²E,  F_qz ∝ (k + 1)D + uwE.
-# The factors of w regroup so that ∇∇V = w² (same form in r̂); see _finish.
+# Irregular has F = wᵏ Āₙᵐ(u) since ζᵐ contributes wᵐ. It adds Eₙ = w⁻¹ ∂Dₙ/∂u
+# and kD for F_zz and F_qz. The trace determines the radial dyad coefficient
+# in _finish, so we need neither F_qq nor a separate sum for k²B.
 
 struct _IrregularGeometry{T}
     s::T
@@ -421,9 +420,9 @@ function _finish(h::_Hessian{<:_IrregularGeometry}, (V, A, Z, Sₓ, Sᵧ, KD, E,
     Ẑ, K̂D, Ê, Ẑₓ, Ẑᵧ = w * Z, w * KD, w² * E, w * Zₓ, w * Zᵧ
     a₀ = -muladd(u, Ẑ, A)
     bₓ, bᵧ = -muladd(u, Ẑₓ, Aₓ), -muladd(u, Ẑᵧ, Aᵧ)
-    # K² = A + 2u Ẑ - 2(s bₓ + t bᵧ) - (1 - u²) Ê from tr(H) = 0.
-    a₁ = muladd(u, 2K̂D + 5Ẑ, 3A) - 2 * muladd(s, bₓ, t * bᵧ) + muladd(2u, u, -one(u)) * Ê
     a₂ = -muladd(u, Ê, K̂D + Ẑ)
+    # Before eliminating Hzz, tr(H)/w² = 3a₀ + a₁ + 2r̂⋅(b + a₂ẑ) + Ê = 0.
+    a₁ = -3a₀ - 2 * muladd(s, bₓ, muladd(t, bᵧ, u * a₂)) - Ê
     H = _symmetric_hessian((s, t, u), a₀, a₁, a₂, (bₓ, bᵧ), (Ẑₓ, Ẑᵧ), Sₛₛ, Sₛₜ)
     return V, ∇V, w² * H
 end
