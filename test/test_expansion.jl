@@ -316,3 +316,17 @@ end
     @test hessian(p, x) ≈ H
     @test gradient(p, SphericalPoint(big(x.r), x.θ, x.φ)) ≈ g rtol = 1.0e-12
 end
+
+@testitem "Triangular coefficient storage" setup = [Oracle] begin
+    struct LowerOnly <: AbstractMatrix{Float64}
+        data::Matrix{Float64}
+    end
+    Base.size(A::LowerOnly) = size(A.data)
+    Base.getindex(A::LowerOnly, i::Int, j::Int) = j <= i ? A.data[i, j] : throw(BoundsError(A, (i, j)))
+
+    C, S = Oracle.random_coefficients(6)
+    e, dense = Irregular(Schmidt, LowerOnly(C), LowerOnly(S)), Irregular(Schmidt, C, S)
+    x = [1.1, -0.7, 0.4]
+    @test gradient(e, x) ≈ gradient(dense, x)
+    @test gradient(pack(e), x) ≈ gradient(dense, x)
+end

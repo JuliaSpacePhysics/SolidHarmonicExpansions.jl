@@ -29,6 +29,14 @@ Base.@propagate_inbounds function _grad_coeffs_cheb(a, n, m)
     return left + right, im * (left - right), z
 end
 
+function _copy_lower(C, N, M)
+    A = zeros(eltype(C), N + 1, M + 1)
+    @inbounds for m in 0:M, n in m:N
+        A[n + 1, m + 1] = _coef(C, n, m)
+    end
+    return A
+end
+
 _term_count(N, M) = (M + 1) * (2N + 2 - M) ÷ 2
 
 """
@@ -43,8 +51,8 @@ function pack(e::SolidHarmonicExpansion{K}) where {K}
     (; normalization, C, S, radius, scale) = e
     N, M = e.degree, e.order
     # Copy the active block so later edits to C, S cannot desynchronize the snapshot.
-    c = C[begin:(begin + N), begin:(begin + M)]
-    s = M == 0 ? similar(S, 0, 0) : S[begin:(begin + N), begin:(begin + M)]
+    c = _copy_lower(C, N, M)
+    s = M == 0 ? zeros(eltype(S), 0, 0) : _copy_lower(S, N, M)
     snapshot = SolidHarmonicExpansion{K}(normalization, c, s; radius, scale)
 
     # Differentiation can raise order by 1 (lowering degree by 1); zero padding covers boundary neighbors.
