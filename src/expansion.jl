@@ -1,3 +1,7 @@
+# Promote machine integers and narrower floats so defaults and literals share one specialization.
+_promote_parameter(x::Union{Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float16, Float32}) = Float64(x)
+_promote_parameter(x) = x
+
 struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA, R, A}
     normalization::N
     C::CA
@@ -9,7 +13,7 @@ struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA
 
     function SolidHarmonicExpansion{K}(
             normalization::Normalization, C::AbstractMatrix, S::AbstractMatrix;
-            radius = 1, scale = 1, degree::Integer = size(C, 1) - 1,
+            radius = 1.0, scale = 1.0, degree::Integer = size(C, 1) - 1,
             order::Integer = size(C, 2) - 1
         ) where {K <: SolidHarmonicKind}
         degree >= 0 || throw(ArgumentError("degree must be non-negative, got $degree"))
@@ -20,15 +24,17 @@ struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA
             throw(ArgumentError("coefficient element types must be numbers, got $(eltype(C)) and $(eltype(S))"))
         _check_coefficients(C, degree, order)
         order > 0 && _check_coefficients(S, degree, order)
-        return new{K, typeof(normalization), typeof(C), typeof(S), typeof(radius), typeof(scale)}(
-            normalization, C, S, radius, scale, degree, order
+        r = _promote_parameter(radius)
+        a = _promote_parameter(scale)
+        return new{K, typeof(normalization), typeof(C), typeof(S), typeof(r), typeof(a)}(
+            normalization, C, S, r, a, degree, order
         )
     end
 end
 
 function SolidHarmonicExpansion{K}(
         normalization::Normalization, C::AbstractVector;
-        radius = 1, scale = 1, degree::Integer = length(C) - 1
+        radius = 1.0, scale = 1.0, degree::Integer = length(C) - 1
     ) where {K <: SolidHarmonicKind}
     return SolidHarmonicExpansion{K}(
         normalization, reshape(C, :, 1), similar(C, 0, 0);

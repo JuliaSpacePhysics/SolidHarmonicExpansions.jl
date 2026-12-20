@@ -197,6 +197,7 @@ end
     @test_throws MethodError Irregular(Schmidt, C)
     @test_throws ArgumentError Irregular(Schmidt, C, C; radius = 0)
     @test_throws ArgumentError Irregular(Schmidt, Any[1.0])
+    @test isconcretetype(eltype([Irregular(Schmidt, C, C), Irregular(Schmidt, C, C; radius = 6371.2, scale = -1)]))
     @test_throws DimensionMismatch gradient(Irregular(Schmidt, C, C), [1.0, 2.0])
 end
 

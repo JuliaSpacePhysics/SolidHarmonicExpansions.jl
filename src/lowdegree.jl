@@ -55,8 +55,16 @@ function pack(e::SolidHarmonicExpansion{K}) where {K}
     s = M == 0 ? zeros(eltype(S), 0, 0) : _copy_lower(S, N, M)
     snapshot = SolidHarmonicExpansion{K}(normalization, c, s; radius, scale)
 
-    # Differentiation can raise order by 1 (lowering degree by 1); zero padding covers boundary neighbors.
+    # Differentiation can raise order by 1 while lowering degree by 1.
     M_eval = M < N - 1 ? M + 1 : M
+    a = _scaled_coefficients(normalization, c, s, N, M, M_eval)
+    terms, nγ = _cheb_terms(a, N, M_eval)
+    return PackedExpansion(snapshot, terms, nγ, M_eval)
+end
+
+# Share the packing loops across input layouts, radial kinds and scale types.
+@noinline function _scaled_coefficients(normalization, c, s, N, M, M_eval)
+    # Zero padding covers the neighboring orders and degree read by differentiation.
     a = zeros(ComplexF64, N + 2, M_eval + 2)
     seed = 1.0
     @inbounds for m in 0:M
@@ -69,6 +77,10 @@ function pack(e::SolidHarmonicExpansion{K}) where {K}
         end
     end
 
+    return a
+end
+
+@noinline function _cheb_terms(a, N, M_eval)
     terms = Vector{NTuple{2, _Lanes{4}}}(undef, _term_count(N, M_eval))
     nγ = zeros(length(terms))
     i = 1
@@ -80,7 +92,7 @@ function pack(e::SolidHarmonicExpansion{K}) where {K}
             i += 1
         end
     end
-    return PackedExpansion(snapshot, terms, nγ, M_eval)
+    return terms, nγ
 end
 
 @inline _add_cheb_term(R, term, sums) = map((a, b) -> muladd(R, a, b), term, sums)
