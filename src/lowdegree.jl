@@ -108,7 +108,7 @@ end
 end
 
 # Order m = 0 has no sine part; LLVM drops the unused imaginary sums after inlining.
-# Out of line so every caller chain (function × position type × model) shares one compiled
+# Out of line so every caller chain (function × position type × model) shares one compiled body.
 @noinline function _cheb_sum(terms, nγ, N, M, x, y, z, q)
     z2 = 2z
     acc, _ = _cheb_column(terms, nγ, 1, N + 1, z2, q)
