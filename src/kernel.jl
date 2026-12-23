@@ -67,10 +67,11 @@ end
     return scale * V, sr * ∇V, (sr * inv_r) * res[3]
 end
 
-@inline function _working_scale(e, x, y, z)
-    W = _working_type(typeof(x), typeof(y), typeof(z), typeof(e.radius), eltype(e.C), eltype(e.S))
+function _working_scale(e, ::Type{Tx}, ::Type{Ty}, ::Type{Tz}) where {Tx, Ty, Tz}
+    W = _working_type(Tx, Ty, Tz, typeof(e.radius), eltype(e.C), eltype(e.S))
     return W, inv(one(W) * e.radius)
 end
+_working_scale(e, x, y, z) = _working_scale(e, typeof(x), typeof(y), typeof(z))
 
 function _xyz(x)
     length(x) == 3 || throw(DimensionMismatch("position must have 3 components, got $(length(x))"))
@@ -88,7 +89,7 @@ end
     return _rescale(m, inv_r, _evaluate_kernel(e, g, d), d)
 end
 
-@inline function _evaluate(e, p::SphericalPoint, d::Val{D}) where {D}
+@inline function _evaluate(e, p::SphericalPoint, d::Val)
     m = _model(e)
     W, inv_r = _working_scale(m, p.r, p.θ, p.φ)
     # Near a pole, rounding cosθ to ±1 before promotion loses the colatitude.
@@ -97,12 +98,16 @@ end
     s, t, u = sinθ * cosφ, sinθ * sinφ, cosθ
     g = _spherical_geometry(m, convert(W, p.r * inv_r), s, t, u)
     res = _rescale(m, inv_r, _evaluate_kernel(e, g, d), d)
-    D == 0 && return res
-    Q = SMatrix{3, 3}(s, cosθ * cosφ, -sinφ, t, cosθ * sinφ, cosφ, u, -sinθ, zero(sinθ))
-    V, ∇V = res
-    D == 1 && return V, Q * ∇V
-    return V, Q * ∇V, Q * res[3] * transpose(Q)
+    return _to_local(_local_basis(sinθ, cosθ, sinφ, cosφ), res, d)
 end
+
+# Rows are the outward, south and east unit vectors.
+_local_basis(sinθ, cosθ, sinφ, cosφ) =
+    SMatrix{3, 3}(sinθ * cosφ, cosθ * cosφ, -sinφ, sinθ * sinφ, cosθ * sinφ, cosφ, cosθ, -sinθ, zero(sinθ))
+
+_to_local(Q, V, ::Val{0}) = V
+_to_local(Q, (V, ∇V), ::Val{1}) = (V, Q * ∇V)
+_to_local(Q, (V, ∇V, H), ::Val{2}) = (V, Q * ∇V, Q * H * transpose(Q))
 
 # Radial weights. Each recurrence below differentiates P̄ₙᵐ = α cos θ P̄ₙ₋₁ᵐ - γ P̄ₙ₋₂ᵐ.
 #
@@ -378,25 +383,31 @@ _is_small(f, τ) = (abs(f.ζ[1]) < τ) & (abs(f.ζ[2]) < τ)
 _is_small(_, ::Nothing) = false
 _rescale(f, _, ::Nothing) = f
 
+_zero_sum(g, C, S) = zero(_sectoral_step(g)) * (zero(eltype(C)) + zero(eltype(S)))
+
 @inline function _sum_orders(g, recurrences, C, S, N, M, up, down, τ)
-    h = _sectoral_step(g)
-    f₀ = _initial_frame(g, h, up)
-    o = f₀.seed * (zero(eltype(C)) + zero(eltype(S)))
-    acc = _initial_accumulators(g, o)
+    acc = _initial_accumulators(g, _zero_sum(g, C, S))
+    acc = _fold_orders(_accumulate, acc, g, recurrences, C, S, N, M, up, τ)
+    return _finish(g, map(a -> a * down, acc))
+end
+
+# Fold `op(acc, column sums, m, frame)` over the orders m = 0:M.
+@inline function _fold_orders(op::F, acc, g, recurrences, C, S, N, M, up, τ) where {F}
+    f₀ = _initial_frame(g, _sectoral_step(g), up)
     m = 0
     while m < M  # orders m, m + 1 per pass; f₀ and f₁ are their frames
         f₁ = _advance(f₀, g, recurrences, m + 1)
         small = _is_small(f₁, τ)
         sums₀, sums₁ = _column_pair(g, recurrences, C, S, m, N, f₀.seed, f₁.seed)
-        acc = _accumulate(_accumulate(acc, sums₀, m, f₀), sums₁, m + 1, f₁)
+        acc = op(op(acc, sums₀, m, f₀), sums₁, m + 1, f₁)
         m += 2
         m <= M && (f₀ = _rescale(_advance(f₁, g, recurrences, m), small, τ))
     end
     if m == M
         sums = m == N ? last(_column_init(g, C, S, m, f₀.seed)) : _column(g, recurrences, C, S, m, N, f₀.seed)
-        acc = _accumulate(acc, sums, m, f₀)
+        acc = op(acc, sums, m, f₀)
     end
-    return _finish(g, map(a -> a * down, acc))
+    return acc
 end
 
 function _finish(g::_IrregularGeometry, (V, A, Z, Sₓ, Sᵧ))

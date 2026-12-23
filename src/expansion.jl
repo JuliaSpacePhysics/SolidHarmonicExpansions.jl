@@ -80,6 +80,8 @@ function Base.show(io::IO, e::DirectExpansion)
     return print(io, ")")
 end
 
+_check_radius(r) = r < zero(r) && throw(ArgumentError("radius must be non-negative, got $r"))
+
 """
     SphericalPoint(r, θ, φ)
 
@@ -92,7 +94,7 @@ struct SphericalPoint{R, T <: Real}
     θ::T
     φ::T
     function SphericalPoint(r, θ::Real, φ::Real)
-        r < zero(r) && throw(ArgumentError("radius must be non-negative, got $r"))
+        _check_radius(r)
         θ′, φ′ = promote(float(θ), float(φ))
         return new{typeof(r), typeof(θ′)}(r, θ′, φ′)
     end
