@@ -4,7 +4,7 @@ struct _Lanes{W}
     v::_Vec{W}
 end
 _Lanes(xs::Vararg{Real, W}) where {W} = _Lanes{W}(map(x -> VecElement(Float64(x)), xs))
-_Lanes{W}(a::Real) where {W} = _Lanes{W}(ntuple(_ -> VecElement(Float64(a)), Val(W)))
+_Lanes{W}(a::Real) where {W} = _Lanes{W}(ntuple(_ -> VecElement(Float64(a)), W))
 _lane(x::_Lanes, i) = x.v[i].value
 Base.:*(x::_Lanes{W}, y::Float64) where {W} = x * _Lanes{W}(y)
 Base.muladd(x::Float64, y::_Lanes{W}, z::_Lanes{W}) where {W} = muladd(_Lanes{W}(x), y, z)

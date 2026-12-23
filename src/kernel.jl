@@ -184,12 +184,12 @@ _sectoral_step(h::_Hessian) = _sectoral_step(h.g)
     return _initial_history(g, seed), _initial_sums(g, c * seed, d * seed, 2m + 1)
 end
 
-_initial_history(_, s) = (s, ntuple(_ -> zero(s), Val(3))...)
-_initial_history(::_Hessian, s) = (s, ntuple(_ -> zero(s), Val(5))...)
+_initial_history(_, s) = (s, ntuple(_ -> zero(s), 3)...)
+_initial_history(::_Hessian, s) = (s, ntuple(_ -> zero(s), 5)...)
 
 _initial_sums(::_IrregularGeometry, gc, gs, k) = (gc, gs, k * gc, k * gs, zero(gc), zero(gc))
-_initial_sums(::_RegularGeometry, gc, gs, k) = (gc, gs, ntuple(_ -> zero(gc), Val(4))...)
-_initial_sums(h::_Hessian, gc, gs, k) = (_initial_sums(h.g, gc, gs, k)..., ntuple(_ -> zero(gc), Val(4))...)
+_initial_sums(::_RegularGeometry, gc, gs, k) = (gc, gs, ntuple(_ -> zero(gc), 4)...)
+_initial_sums(h::_Hessian, gc, gs, k) = (_initial_sums(h.g, gc, gs, k)..., ntuple(_ -> zero(gc), 4)...)
 
 @inline function _column_step(g, (history, sums), αγ, c, d, k)
     history, weights = _radial_step(g, history, αγ, k)
@@ -305,8 +305,8 @@ end
 
 # Add column m: V, A, Z += Re[(c - i d) ζᵐ] for each sum pair (c, d); (Sₓ, Sᵧ) += ∂/∂(s, t)
 # of the V term, using ∂ζᵐ/∂s = m ζᵐ⁻¹ and ∂ζᵐ/∂t = i m ζᵐ⁻¹.
-_initial_accumulators(_, o) = ntuple(_ -> o, Val(5))
-_initial_accumulators(::_Hessian, o) = ntuple(_ -> o, Val(13))
+_initial_accumulators(_, o) = ntuple(_ -> o, 5)
+_initial_accumulators(::_Hessian, o) = ntuple(_ -> o, Val(13))  # `ntuple(f, n::Int)` infers only for n ≤ 10
 
 _re(E, F, c, d) = muladd(E, c, F * d)                  # Re[(c - i d)(E + i F)]
 _im(E, F, c, d) = muladd(E, d, -F * c)                 # Re[i (c - i d)(E + i F)]
@@ -363,7 +363,7 @@ _range(::Type, N, M) = (true, true, nothing)  # wide exponent range: never resca
 # ζᵐ⁻², and the seed: Bₘ or Rₘ times the boost and the powers of two taken from the mantissas.
 _frame(ζ, seed) = (; ζ, seed)
 _initial_frame(_, h, up) = _frame((one(h), zero(h), zero(h), zero(h)), h * up)
-_initial_frame(::_Hessian, h, up) = _frame((one(h), ntuple(_ -> zero(h), Val(5))...), h * up)
+_initial_frame(::_Hessian, h, up) = _frame((one(h), ntuple(_ -> zero(h), 5)...), h * up)
 
 # Frame for order m from that of m - 1.
 function _advance(f, g, recurrences, m)
