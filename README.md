@@ -44,6 +44,14 @@ accelerations = gradient.(earth, positions)
 
 For local gradient components, see `?SphericalPoint` in the Julia REPL.
 
+For maps, pass a `SphericalGrid` instead of broadcasting. The degree sums then run once per colatitude.
+Radii can also be a vector, for volumes.
+
+```julia
+θs, φs = range(0, π, 181), range(-π, π, 361)
+g = gradient(earth, SphericalGrid(a, θs, φs))  # g[i, j] is (outward, south, east) at (θs[i], φs[j])
+```
+
 For second derivatives, such as the gravity gradient tensor or $\nabla\mathbf{B} = -\nabla\nabla V$, use `hessian(earth, x)`
 or `value_gradient_and_hessian(earth, x)`.
 

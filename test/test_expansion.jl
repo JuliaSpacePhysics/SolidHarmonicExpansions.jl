@@ -174,7 +174,10 @@ end
     V, g, H = value_gradient_and_hessian(e, x)
     Vu, gu, Hu = value_gradient_and_hessian(eu, (1000 .* x) .* u"m")
     @test Vu ≈ V * u"nT*km" && gu ≈ g .* u"nT" && Hu ≈ H .* u"nT/km"
-    @test gradient(eu, SphericalPoint(7000.0u"km", 0.4, 1.5)) ≈ gradient(e, SphericalPoint(7000.0, 0.4, 1.5)) .* u"nT"
+    θs, φs = [20.0, 70.0], [0.0, 90.0]
+    grid = SphericalGrid(7000.0, deg2rad.(θs), deg2rad.(φs))
+    grid_u = SphericalGrid(7000.0u"km", θs .* u"°", φs .* u"°")
+    @test gradient(eu, grid_u) ≈ gradient.(eu, grid_u) ≈ gradient(e, grid) .* u"nT"
     # packed form converts units, and rejects a unitless position
     p = pack(Irregular(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2))
     @test gradient(p, (1000 .* x) .* u"m") ≈ g ./ u"km"
@@ -207,6 +210,8 @@ end
         end
         @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
         @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, x)
+        @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, SphericalGrid(1.4, [0.5, 1.0], [0.0, 1.0]))
+        @test_opt target_modules = (SolidHarmonicExpansions,) SphericalGrid(1.4, [0.5, 1.0], [0.0, 1.0])[1, 2]
     end
 
     # Compare concurrent growth with serial reads from a separate, settled table. Keep the normalization
@@ -251,6 +256,8 @@ end
         ref = Irregular(FullyNormalized, C, S; order)
         @test gradient(polar, x) ≈ gradient(ref, big.(x)) rtol = 1.0e-14
     end
+    grid = SphericalGrid(1.0, [0.0, 0.05], [0.4])
+    @test gradient(polar, grid) ≈ gradient.(polar, grid) rtol = 1.0e-13
     # an isolated harmonic where it first becomes significant, m ≈ N sin θ
     θ = 0.4
     x = [sin(θ), 0.0, cos(θ)]
@@ -282,6 +289,7 @@ end
     for e in (Irregular(FullyNormalized, C3[:, 1]), low_order)
         @test gradient(e, [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
     end
+    @test only(gradient(low_order, SphericalGrid(0.945, [0.7], [0.4]))) ≈ [-1 / 0.945^2, 0, 0]
     @test (@atomic SolidHarmonicExpansions.FULLY_NORMALIZED_CACHE.table).degree == deg_before
 end
 
@@ -302,4 +310,37 @@ end
     @test gradient(p, x) ≈ g rtol = 1.0e-12
     @test hessian(p, x) ≈ H
     @test ForwardDiff.jacobian(y -> gradient(p, y), y) ≈ Hy rtol = 1.0e-12
+end
+
+@testitem "Spherical grid" setup = [Oracle] begin
+    C, S = Oracle.random_coefficients(9)
+    rs, θs, φs = [1.1, 1.3, 1.5], [0.0, 0.7, 2.0, π], range(-π, π, 7)
+    e = Irregular(Schmidt, C, S; radius = 1.3, scale = 2.0)
+    for (e, args) in (
+            (e, (1.4, θs, φs)),       # map
+            (e, (rs, θs, φs)),        # volume
+            (e, (rs, π / 2, φs)),     # equatorial plane
+            (e, (rs, θs, 0.3)),       # meridional slice
+            (e, (1.4, 0.7, φs)),      # circle of latitude
+            (Regular(Schmidt, C, S; order = 4), ([0.0, 1.4], θs, φs)),  # through the origin
+            (Irregular(Schmidt, C[:, 1]), (1.4, θs, φs)),               # zonal
+            (Irregular(Schmidt, Float32.(C), Float32.(S)), (1.4f0, Float32.(θs), Float32.(φs))),
+        )
+        grid = SphericalGrid(args...)
+        @test grid == [SphericalPoint(r, θ, φ) for r in args[1], θ in args[2], φ in args[3]]
+        V, g, H = value_gradient_and_hessian(e, grid)
+        for (on_grid, pointwise) in (
+                (V, e.(grid)), (g, gradient.(e, grid)), (H, hessian.(e, grid)),
+                (e(grid), V), (gradient(e, grid), g), (hessian(e, grid), H),
+            )
+            @test on_grid ≈ pointwise rtol = 1.0e-13
+            @test typeof(on_grid) == typeof(pointwise)
+        end
+    end
+
+    # a surface of varying radius, such as an ellipsoid
+    surface = SphericalGrid([(1.4 + 0.1 * sin(θ)^2, θ) for θ in θs], φs)
+    @test surface == [SphericalPoint(1.4 + 0.1 * sin(θ)^2, θ, φ) for θ in θs, φ in φs]
+    @test value_and_gradient(pack(e), surface) == value_and_gradient(e, surface)
+    @test gradient(e, surface) ≈ gradient.(e, surface) rtol = 1.0e-13
 end

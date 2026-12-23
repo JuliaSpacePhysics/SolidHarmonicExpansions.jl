@@ -17,6 +17,10 @@ for N in (13, 120, 2190)
     SUITE["regular"]["degree $N"] = @benchmarkable gradient($er, $(X / 2))
     SUITE["regular hessian"]["degree $N"] = @benchmarkable hessian($er, $(X / 2))
 end
+for N in (13, 134)
+    e = Irregular(Schmidt, coefficients(N)...)
+    SUITE["grid gradient"]["degree $N"] = @benchmarkable gradient($e, $(SphericalGrid(1.3, range(0, π, 181), range(-π, π, 361))))
+end
 let (C, S) = coefficients(13)
     e = Irregular(Schmidt, C, S)
     p = pack(e)

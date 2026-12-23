@@ -26,5 +26,12 @@ Two kernels, deliberately not merged:
 Both kernels use explicit SIMD via `_Lanes{W}` (`src/lanes.jl`): W = 2 for column pairs, W = 4 for `(V, ∂ₓV, ∂ᵧV, ∂_zV)`. 
 Plain `NTuple` relies on SLP vectorization, which regresses under minor inlining changes.
 
-Single-point packed evaluation is near the load-port floor; larger gains require batching
-points across SIMD lanes.
+Single-point packed evaluation is near the load-port floor; 
+for scattered points, larger gains require batching across SIMD lanes.
+
+## Grids
+
+`src/grid.jl` factors values on rings of constant (r, θ) into one matrix product over longitude, reusing the pointwise column sums.
+
+- FFT in longitude: needs uniform longitudes and a dependency, and pays off only at high degree.
+- Sharing Legendre functions between radii: needs a second kernel; the column sums dominate only at high degree.
