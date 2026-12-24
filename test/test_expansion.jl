@@ -211,6 +211,7 @@ end
     for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
         e = @inferred kind(normalization, C, S)
         for model in (e, @inferred(pack(e)))
+            @test model isa kind
             gradient(model, x)
             @test (@allocated gradient(model, x)) == 0
             @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(model, x)
@@ -311,6 +312,8 @@ end
 
     e = Irregular(Schmidt, C, S)
     p = pack(e)
+    @test pack(p) === p
+
     x = SphericalPoint(1.1, 0.8, 0.4)
     V, g, H = value_gradient_and_hessian(e, x)
     C .= S .= 0

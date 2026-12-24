@@ -46,7 +46,7 @@ _extract(::Val, r) = r
 end
 
 # `d` is Val(0) for V, Val(1) for (V, ∇V), or Val(2) for (V, ∇V, ∇∇V).
-@inline function _evaluate_kernel(e::SolidHarmonicExpansion, geometry, d::Val)
+@inline function _evaluate_kernel(e::DirectExpansion, geometry, d::Val)
     (; normalization, C, S, degree, order) = e
     K = _constant_type(_coord_type(geometry))
     g = _wrap_geometry(geometry, d)
