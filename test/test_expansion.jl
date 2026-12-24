@@ -117,8 +117,6 @@ end
         @test H_local ≈ basis * hessian(ek, x) * basis' rtol = 1.0e-14
         @test ek(p) ≈ V rtol = 1.0e-14
         @test gradient(ek, p) ≈ g_local rtol = 1.0e-14
-        @test (@allocated gradient(ek, p)) == 0
-        @test (@allocated hessian(ek, p)) == 0
     end
 end
 
@@ -206,18 +204,27 @@ end
 @testitem "Allocation-free, type-stable and thread-safe" setup = [Oracle] begin
     using JET, StaticArrays
     using Random: shuffle
+    # Julia 1.10's @allocated has no function barrier (added in 1.12), so
+    # non-const globals and heterogeneous loop variables box the return value.
+    function allocated_bytes(f::F, e, x) where {F}
+        @noinline f(e, x)
+        return @allocated f(e, x)
+    end
     C, S = Oracle.random_coefficients(13)
     x = SA[1.1, -0.3, 0.7]
+    p = SphericalPoint(3.1, 1.2, -0.4)
     for kind in (Irregular, Regular), normalization in (Schmidt, FullyNormalized)
         e = @inferred kind(normalization, C, S)
         for model in (e, @inferred(pack(e)))
             @test model isa kind
-            gradient(model, x)
-            @test (@allocated gradient(model, x)) == 0
+            @test allocated_bytes(gradient, model, x) == 0
             @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(model, x)
         end
-        hessian(e, x)
-        @test (@allocated hessian(e, x)) == 0
+        @test allocated_bytes(hessian, e, x) == 0
+        if normalization === Schmidt
+            @test allocated_bytes(gradient, e, p) == 0
+            @test allocated_bytes(hessian, e, p) == 0
+        end
         @test_opt target_modules = (SolidHarmonicExpansions,) value_and_gradient(e, [1.0, 2.0, 3.0])
         @test_opt target_modules = (SolidHarmonicExpansions,) value_gradient_and_hessian(e, x)
     end
@@ -313,6 +320,7 @@ end
     e = Irregular(Schmidt, C, S)
     p = pack(e)
     @test pack(p) === p
+    @test startswith(summary(p), "pack(Irregular(")
 
     x = SphericalPoint(1.1, 0.8, 0.4)
     V, g, H = value_gradient_and_hessian(e, x)
