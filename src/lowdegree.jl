@@ -145,15 +145,13 @@ end
     return w * v, w * (w² * grad - α * y)
 end
 
-# Bypass `_geometry` so `sqrt(w²)` overlaps with evaluation and `inv(a)` stays off the critical path.
+# Bypass `_geometry` so `sqrt(w²)` overlaps with evaluation.
 @inline function _evaluate_cartesian(p::PackedExpansion{<:Irregular}, position, d::Val{1})
     m = p.snapshot
     x, y, z = _xyz(position)
     W, inv_a = _working_scale(m, x, y, z)
     W === Float64 || return _evaluate_cartesian(m, position, d)
-    a = one(W) * m.radius
-    r = SVector(one(W) * x, one(W) * y, one(W) * z)
-    a_inv_r² = a / _radius_squared(r...)
-    w² = a * a_inv_r²
-    return _rescale(m, inv_a, _kelvin_gradient(p, a_inv_r² * r, w², sqrt(w²)), d)
+    ρ = SVector(convert(W, x * inv_a), convert(W, y * inv_a), convert(W, z * inv_a))
+    w² = inv(_radius_squared(ρ...))
+    return _rescale(m, inv_a, _kelvin_gradient(p, w² * ρ, w², sqrt(w²)), d)
 end

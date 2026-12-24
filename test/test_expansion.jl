@@ -172,6 +172,8 @@ end
     for kind in (Irregular, Regular)
         e_km = kind(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2)
         @test gradient(pack(e_km), x .* u"km") ≈ gradient(e_km, x .* u"km")
+        @test gradient(pack(e_km), (1000 .* x) .* u"m") ≈ gradient(e_km, x .* u"km")
+        @test_throws Unitful.DimensionError gradient(pack(e_km), x)
     end
     @test_throws MethodError SphericalPoint(1.0, 1.0u"rad", 0.0u"rad")
 end
