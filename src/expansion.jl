@@ -2,7 +2,9 @@
 _promote_parameter(x::Union{Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64, Float16, Float32}) = Float64(x)
 _promote_parameter(x) = x
 
-struct SolidHarmonicExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA, R, A}
+abstract type SolidHarmonicExpansion{K <: SolidHarmonicKind} end
+
+struct DirectExpansion{K <: SolidHarmonicKind, N <: Normalization, CA, SA, R, A} <: SolidHarmonicExpansion{K}
     normalization::N
     C::CA
     S::SA
@@ -51,17 +53,14 @@ const Regular = SolidHarmonicExpansion{_Regular}
     Irregular(normalization, C::AbstractVector; radius = 1, scale = 1, degree)
     Regular(normalization, C::AbstractVector; radius = 1, scale = 1, degree)
 
-Use `Irregular` for terms proportional to `(radius/r)^(n+1)` and `Regular`
-for `(r/radius)^n`. Evaluate the potential with `e(x)`, and derivatives with
+Real solid harmonic expansion (`SolidHarmonicExpansion`) with radial factor `(radius/r)^(n+1)`
+(`Irregular`) or `(r/radius)^n` (`Regular`), multiplied by `scale`. Evaluate with `e(x)`,
 [`gradient`](@ref), [`value_and_gradient`](@ref), [`hessian`](@ref), or
-[`value_gradient_and_hessian`](@ref). `scale` multiplies the potential.
+[`value_gradient_and_hessian`](@ref); see [`pack`](@ref) for a faster low-degree form.
 
-The expansion retains references to the cosine and sine coefficients `C` and `S`.
-Rows start at degree zero and columns at order zero; the sine coefficients at
-order zero are ignored.
-
-Pass a vector `C` for a zonal (`order = 0`) expansion. By default, `degree` and
-`order` span `C`, with `order` capped at `degree`.
+`C` and `S` are stored by reference, with rows starting at degree 0 and columns at order 0
+(order-0 sine terms are ignored); pass a vector `C` for a zonal (`order = 0`) expansion.
+By default, `degree` and `order` span `C`, with `order` capped at `degree`.
 """
 (SolidHarmonicExpansion, Irregular, Regular)
 
@@ -74,7 +73,7 @@ Base.@propagate_inbounds _coef(C::AbstractMatrix, n, m) = C[firstindex(C, 1) + n
 
 Base.summary(io::IO, e::SolidHarmonicExpansion) = show(io, e)
 
-function Base.show(io::IO, e::SolidHarmonicExpansion)
+function Base.show(io::IO, e::DirectExpansion)
     print(io, e isa Irregular ? "Irregular" : "Regular", "(", e.normalization, "; degree = ", e.degree, ", order = ", e.order)
     isone(e.radius) || print(io, ", radius = ", e.radius)
     isone(e.scale) || print(io, ", scale = ", e.scale)

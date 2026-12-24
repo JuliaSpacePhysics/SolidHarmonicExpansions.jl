@@ -6,17 +6,15 @@
 _cheb_neg_gamma(n, m) = -4 * (n - 1 - m) * (n - 1 + m) / ((2n - 3) * (2n - 1))
 
 # Mutable so calls pass a pointer rather than copying `snapshot`'s fields.
-mutable struct PackedExpansion{E <: SolidHarmonicExpansion}
+mutable struct PackedExpansion{K <: SolidHarmonicKind, E <: DirectExpansion{K}} <: SolidHarmonicExpansion{K}
     const snapshot::E
     const terms::Vector{NTuple{2, _Lanes{4}}}
     const nγ::Vector{Float64}
-    const order::Int
+    const table_order::Int
 end
 
-const _Expansion = Union{SolidHarmonicExpansion, PackedExpansion}
-_model(e::SolidHarmonicExpansion) = e
+_model(e::DirectExpansion) = e
 _model(p::PackedExpansion) = p.snapshot
-Base.summary(io::IO, p::PackedExpansion) = show(io, p)
 Base.show(io::IO, p::PackedExpansion) = print(io, "pack(", p.snapshot, ")")
 
 # With a = C + iS, the m = 0 source contributes twice to m = 1 (no negative-order partner).
@@ -47,7 +45,7 @@ Snapshot `e` into precomputed tables for faster low-degree `gradient` and
 fall back to the snapshot. Coefficients must convert to `Float64`.
 """
 pack(p::PackedExpansion) = p
-function pack(e::SolidHarmonicExpansion{K}) where {K}
+function pack(e::DirectExpansion{K}) where {K}
     (; normalization, C, S, radius, scale) = e
     N, M = e.degree, e.order
     # Copy the active block so later edits to C, S cannot desynchronize the snapshot.
@@ -126,27 +124,27 @@ end
     return acc.v
 end
 
-@inline function _eval_cheb(terms, nγ, N, M, x, y, z, q)
-    acc = _Lanes{4}(_cheb_sum(terms, nγ, N, M, x, y, z, q))
+@inline function _eval_cheb(p::PackedExpansion, x, y, z, q)
+    acc = _Lanes{4}(_cheb_sum(p.terms, p.nγ, p.snapshot.degree, p.table_order, x, y, z, q))
     return _lane(acc, 1), SVector(_lane(acc, 2), _lane(acc, 3), _lane(acc, 4))
 end
 
 @inline _evaluate_kernel(p::PackedExpansion, g, d::Val) = _evaluate_kernel(p.snapshot, g, d)
 # No extended-range rescaling: finite through N ≤ 1000 near |x| ~ radius.
 @inline _evaluate_kernel(p::PackedExpansion, g::_RegularGeometry{Float64}, ::Val{1}) =
-    _eval_cheb(p.terms, p.nγ, p.snapshot.degree, p.order, g.x, g.y, g.z, g.q)
+    _eval_cheb(p, g.x, g.y, g.z, g.q)
 @inline _evaluate_kernel(p::PackedExpansion, g::_IrregularGeometry{Float64}, ::Val{1}) =
     _kelvin_gradient(p, g.w * SVector(g.s, g.t, g.u), g.w², g.w)
 
 # Kelvin point y = w² x (w = 1/|x|): ∇(w V_reg(y)) = w (w² ∇V_reg - (2 y⋅∇V_reg + V_reg) y).
 @inline function _kelvin_gradient(p, y, w², w)
-    v, grad = _eval_cheb(p.terms, p.nγ, p.snapshot.degree, p.order, y[1], y[2], y[3], w²)
+    v, grad = _eval_cheb(p, y[1], y[2], y[3], w²)
     α = muladd(2, muladd(y[1], grad[1], muladd(y[2], grad[2], y[3] * grad[3])), v)
     return w * v, w * (w² * grad - α * y)
 end
 
 # Bypass `_geometry` so `sqrt(w²)` overlaps with evaluation.
-@inline function _evaluate_cartesian(p::PackedExpansion{<:Irregular}, position, d::Val{1})
+@inline function _evaluate_cartesian(p::PackedExpansion{_Irregular}, position, d::Val{1})
     m = p.snapshot
     x, y, z = _xyz(position)
     W, inv_a = _working_scale(m, x, y, z)
