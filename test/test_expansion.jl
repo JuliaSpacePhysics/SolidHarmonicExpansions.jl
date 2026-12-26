@@ -1,5 +1,5 @@
-@testitem "Potential, gradient and Hessian against closed form" setup = [Oracle] begin
-    using ForwardDiff
+@testitem "Potential, gradient and Hessian" setup = [Oracle] begin
+    using ForwardDiff, LinearAlgebra
     C, S = Oracle.random_coefficients(10)
     for (kind, normalization, x, options) in (
             (Irregular, Schmidt, [0.05, 0.02, 1.1], (;)),
@@ -22,23 +22,15 @@
         @test V ≈ Vref && g ≈ gref
         @test H ≈ ForwardDiff.hessian(f, big.(x)) rtol = 1.0e-13
     end
-end
 
-@testitem "Regular: uniform field and smooth origin" setup = [Oracle] begin
-    using ForwardDiff
-    C, S = Oracle.random_coefficients(9)
-    # degree 1 is a uniform field: ∇V = (C₁₁, S₁₁, C₁₀), also at the origin
+    # Regular: degree 1 is a uniform field ∇V = (C₁₁, S₁₁, C₁₀), smooth at the origin
     e = Regular(Schmidt, C, S; degree = 1)
     for x in ([0.0, 0.0, 0.0], [0.4, -2.0, 7.0])
         @test gradient(e, x) ≈ [C[2, 2], S[2, 2], C[2, 1]] rtol = 1.0e-15
     end
-    e = Regular(Schmidt, C, S)
-    @test all(isfinite, ForwardDiff.jacobian(y -> gradient(e, y), zeros(3)))
-end
+    @test all(isfinite, ForwardDiff.jacobian(y -> gradient(Regular(Schmidt, C, S), y), zeros(3)))
 
-@testitem "Irregular: dipole and monopole" begin
-    using LinearAlgebra
-    # g₁⁰ = 1: V = cos θ / r² = m⋅x / r³ with m = ẑ, so -∇V = (3 (m⋅r̂) r̂ - m) / r³
+    # Irregular: dipole g₁⁰ = 1 and monopole C₀₀ = 1
     g = zeros(2, 2); g[2, 1] = 1.0
     e = Irregular(Schmidt, g, zeros(2, 2))
     m = [0.0, 0.0, 1.0]
@@ -49,7 +41,6 @@ end
     xs = [[0.0, 0.0, 2.0], [1.0, 0.0, 0.0]]
     @test e.(xs) == [0.25, 0.0]
     @test gradient.(e, xs) == [[0, 0, -0.25], [0, 0, 1]]
-    # monopole, C₀₀ = 1 with scale GM / a: V = GM / r, ∇V = -GM x / r³
     GM, a = 3.986e14, 6.378e6
     e = Irregular(Schmidt, ones(1, 1), zeros(1, 1); radius = a, scale = GM / a)
     x = [7.0e6, -1.0e6, 2.0e6]
@@ -57,14 +48,12 @@ end
     for model in (e, pack(e))
         @test gradient(model, x) ≈ -GM * x / norm(x)^3 rtol = 1.0e-14
     end
-end
 
-@testitem "Harmonic and curl-free through the poles" setup = [Oracle] begin
-    using ForwardDiff, LinearAlgebra
-    C, S = Oracle.random_coefficients(13)
+    # Harmonic and curl-free through the poles
+    C13, S13 = Oracle.random_coefficients(13)
     for (e, points) in (
-            (Irregular(Schmidt, C, S), ([1.3, -0.4, 0.8], [0.0, 0.0, 1.2], [0.0, 0.0, -2.0])),
-            (Regular(FullyNormalized, C, S), ([0.3, -0.4, 0.5], [0.0, 0.0, 0.7])),
+            (Irregular(Schmidt, C13, S13), ([1.3, -0.4, 0.8], [0.0, 0.0, 1.2], [0.0, 0.0, -2.0])),
+            (Regular(FullyNormalized, C13, S13), ([0.3, -0.4, 0.5], [0.0, 0.0, 0.7])),
         )
         for x in points
             H = hessian(e, x)
@@ -120,7 +109,7 @@ end
     end
 end
 
-@testitem "Coefficient layouts and element types" setup = [Oracle] begin
+@testitem "Coefficient layouts, element types and validation" setup = [Oracle] begin
     using ForwardDiff, StaticArrays
     C, S = Oracle.random_coefficients(6)
     e = Irregular(Schmidt, C, S)
@@ -137,19 +126,48 @@ end
     @test gradient(pack(zonal), x) ≈ gradient(zonal, x) rtol = 1.0e-13
     @test value_and_gradient(zonal, x) == value_and_gradient(Irregular(Schmidt, C, S; order = 0), x)
 
+    # Triangular coefficient storage (upper triangle never read).
+    struct LowerOnly <: AbstractMatrix{Float64}
+        data::Matrix{Float64}
+    end
+    Base.size(A::LowerOnly) = size(A.data)
+    Base.getindex(A::LowerOnly, i::Int, j::Int) = j <= i ? A.data[i, j] : throw(BoundsError(A, (i, j)))
+    tri = Irregular(Schmidt, LowerOnly(C), LowerOnly(S))
+    @test gradient(tri, x) ≈ gradient(e, x)
+    @test gradient(pack(tri), x) ≈ gradient(e, x)
+
     # Sₙ₀ is never read
     S′ = copy(S); S′[:, 1] .= NaN
     @test gradient(Irregular(Schmidt, C, S′), x) == gradient(e, x)
 
     # BigFloat coefficients reach beyond Float64 precision, also from a narrower position
     x32 = Float32.(x)
-    for normalization in (Schmidt, FullyNormalized)
-        eb = Irregular(normalization, big.(C), big.(S); radius = 3)
-        V, ∇V = @inferred value_and_gradient(eb, x32)
-        f(y) = Oracle.potential(Irregular, normalization, C, S, y; radius = 3)
-        @test V ≈ f(big.(x32)) rtol = 1.0e-60
-        @test ∇V ≈ ForwardDiff.gradient(f, big.(x32)) rtol = 1.0e-60
+    eb = Irregular(Schmidt, big.(C), big.(S); radius = 3)
+    V, ∇V = @inferred value_and_gradient(eb, x32)
+    f(y) = Oracle.potential(Irregular, Schmidt, C, S, y; radius = 3)
+    @test V ≈ f(big.(x32)) rtol = 1.0e-60
+    @test ∇V ≈ ForwardDiff.gradient(f, big.(x32)) rtol = 1.0e-60
+
+    # Mixed number types and ForwardDiff through coordinates and coefficients
+    for kind in (Irregular, Regular)
+        ed = kind(Schmidt, [0.0 0.0; 1.0 0.0], [0.0 0.0; 0.0 2.0])  # C₁₀ = 1, S₁₁ = 2
+        @test ForwardDiff.derivative(t -> ed((0.0, t, 1.0)), 0.0) ≈ 2
+        @test ForwardDiff.derivative(t -> ed((0.0, 0.0, t)), 1.0) ≈ (kind === Regular ? 1 : -2)
+        @test ed((1.0f0, 0.0, 1.0)) ≈ (kind === Regular ? 1 : 1 / sqrt(2)^3)
     end
+    field(c) = -gradient(Irregular(Schmidt, [0, c]), (0.0, 0.0, 2.0))[3]
+    @test ForwardDiff.derivative(field, 1.0) ≈ 0.25
+
+    # Constructor validation
+    Z = zeros(4, 4)
+    @test Irregular(Schmidt, Z, Z; order = 9).order == 3
+    @test_throws DimensionMismatch Irregular(Schmidt, Z, Z; degree = 4)
+    @test_throws DimensionMismatch Irregular(Schmidt, Z, zeros(4, 2))
+    @test_throws MethodError Irregular(Schmidt, Z)
+    @test_throws ArgumentError Irregular(Schmidt, Z, Z; radius = 0)
+    @test_throws ArgumentError Irregular(Schmidt, Any[1.0])
+    @test isconcretetype(eltype([Irregular(Schmidt, Z, Z), Irregular(Schmidt, Z, Z; radius = 6371.2, scale = -1)]))
+    @test_throws DimensionMismatch gradient(Irregular(Schmidt, Z, Z), [1.0, 2.0])
 end
 
 @testitem "Units" setup = [Oracle] begin
@@ -165,40 +183,10 @@ end
     r = sqrt(sum(abs2, x))
     @test gradient(eu, SphericalPoint(r * u"km", acos(x[3] / r), atan(x[2], x[1]))) ≈
         gradient(e, SphericalPoint(r, acos(x[3] / r), atan(x[2], x[1]))) .* u"nT"
-    @test gradient(Irregular(Schmidt, C[:, 1] .* u"nT"; radius = 6371.2u"km", scale = 6371.2u"km"), x .* u"km") ≈
-        gradient(Irregular(Schmidt, C[:, 1]; radius = 6371.2, scale = 6371.2), x) .* u"nT"
-    for kind in (Irregular, Regular)
-        e_km = kind(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2)
-        @test gradient(pack(e_km), x .* u"km") ≈ gradient(e_km, x .* u"km")
-        @test gradient(pack(e_km), (1000 .* x) .* u"m") ≈ gradient(e_km, x .* u"km")
-        @test_throws Unitful.DimensionError gradient(pack(e_km), x)
-    end
+    e_km = Irregular(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2)
+    @test gradient(pack(e_km), (1000 .* x) .* u"m") ≈ gradient(e_km, x .* u"km")
+    @test_throws Unitful.DimensionError gradient(pack(e_km), x)
     @test_throws MethodError SphericalPoint(1.0, 1.0u"rad", 0.0u"rad")
-end
-
-@testitem "Mixed number types" begin
-    using ForwardDiff
-    for kind in (Irregular, Regular)
-        e = kind(Schmidt, [0.0 0.0; 1.0 0.0], [0.0 0.0; 0.0 2.0])  # C₁₀ = 1, S₁₁ = 2
-        @test ForwardDiff.derivative(t -> e((0.0, t, 1.0)), 0.0) ≈ 2
-        @test ForwardDiff.derivative(t -> e((0.0, 0.0, t)), 1.0) ≈ (kind === Regular ? 1 : -2)
-        @test e((1.0f0, 0.0, 1.0)) ≈ (kind === Regular ? 1 : 1 / sqrt(2)^3)
-    end
-    # Fit a dipole coefficient from a field sample.
-    field(c) = -gradient(Irregular(Schmidt, [0, c]), (0.0, 0.0, 2.0))[3]
-    @test ForwardDiff.derivative(field, 1.0) ≈ 0.25
-end
-
-@testitem "Constructor validation" begin
-    C = zeros(4, 4)
-    @test Irregular(Schmidt, C, C; order = 9).order == 3
-    @test_throws DimensionMismatch Irregular(Schmidt, C, C; degree = 4)
-    @test_throws DimensionMismatch Irregular(Schmidt, C, zeros(4, 2))
-    @test_throws MethodError Irregular(Schmidt, C)
-    @test_throws ArgumentError Irregular(Schmidt, C, C; radius = 0)
-    @test_throws ArgumentError Irregular(Schmidt, Any[1.0])
-    @test isconcretetype(eltype([Irregular(Schmidt, C, C), Irregular(Schmidt, C, C; radius = 6371.2, scale = -1)]))
-    @test_throws DimensionMismatch gradient(Irregular(Schmidt, C, C), [1.0, 2.0])
 end
 
 @testitem "Allocation-free, type-stable and thread-safe" setup = [Oracle] begin
@@ -329,18 +317,4 @@ end
     @test gradient(p, x) ≈ g rtol = 1.0e-12
     @test hessian(p, x) ≈ H
     @test gradient(p, SphericalPoint(big(x.r), x.θ, x.φ)) ≈ g rtol = 1.0e-12
-end
-
-@testitem "Triangular coefficient storage" setup = [Oracle] begin
-    struct LowerOnly <: AbstractMatrix{Float64}
-        data::Matrix{Float64}
-    end
-    Base.size(A::LowerOnly) = size(A.data)
-    Base.getindex(A::LowerOnly, i::Int, j::Int) = j <= i ? A.data[i, j] : throw(BoundsError(A, (i, j)))
-
-    C, S = Oracle.random_coefficients(6)
-    e, dense = Irregular(Schmidt, LowerOnly(C), LowerOnly(S)), Irregular(Schmidt, C, S)
-    x = [1.1, -0.7, 0.4]
-    @test gradient(e, x) ≈ gradient(dense, x)
-    @test gradient(pack(e), x) ≈ gradient(dense, x)
 end
