@@ -89,13 +89,15 @@ Radius `r` (non-negative), colatitude `θ` and east longitude `φ` (angles in ra
 Gradient components are ordered outward, south, east. At either pole,
 `φ` sets the orientation of the tangent basis.
 """
-struct SphericalPoint{R, T <: Real}
+struct SphericalPoint{R, Θ, Φ}
     r::R
-    θ::T
-    φ::T
-    function SphericalPoint(r, θ::Real, φ::Real)
+    θ::Θ
+    φ::Φ
+    function SphericalPoint(r, θ, φ)
         _check_radius(r)
-        θ′, φ′ = promote(float(θ), float(φ))
-        return new{typeof(r), typeof(θ′)}(r, θ′, φ′)
+        return new{typeof(r), typeof(θ), typeof(φ)}(r, θ, φ)
     end
 end
+
+Base.broadcastable(p::SphericalPoint) = Ref(p)
+Base.show(io::IO, p::SphericalPoint) = print(io, "SphericalPoint(", p.r, ", ", p.θ, ", ", p.φ, ")")

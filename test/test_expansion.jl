@@ -107,6 +107,8 @@ end
         @test ek(p) ≈ V rtol = 1.0e-14
         @test gradient(ek, p) ≈ g_local rtol = 1.0e-14
     end
+
+    @test gradient.([e, linear], p) == [gradient(e, p), gradient(linear, p)]
 end
 
 @testitem "Coefficient layouts, element types and validation" setup = [Oracle] begin
