@@ -177,7 +177,8 @@ end
     θs, φs = [20.0, 70.0], [0.0, 90.0]
     grid = SphericalGrid(7000.0, deg2rad.(θs), deg2rad.(φs))
     grid_u = SphericalGrid(7000.0u"km", θs .* u"°", φs .* u"°")
-    @test gradient(eu, grid_u) ≈ gradient.(eu, grid_u) ≈ gradient(e, grid) .* u"nT"
+    # elementwise: before Julia 1.14, ≈ throws on nested arrays with units
+    @test all(gradient(eu, grid_u) .≈ gradient.(eu, grid_u) .≈ gradient(e, grid) .* u"nT")
     # packed form converts units, and rejects a unitless position
     p = pack(Irregular(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2))
     @test gradient(p, (1000 .* x) .* u"m") ≈ g ./ u"km"
