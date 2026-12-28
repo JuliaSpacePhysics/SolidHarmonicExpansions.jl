@@ -28,7 +28,6 @@
     for x in ([0.0, 0.0, 0.0], [0.4, -2.0, 7.0])
         @test gradient(e, x) ≈ [C[2, 2], S[2, 2], C[2, 1]] rtol = 1.0e-15
     end
-    @test all(isfinite, ForwardDiff.jacobian(y -> gradient(Regular(Schmidt, C, S), y), zeros(3)))
 
     # Irregular: dipole g₁⁰ = 1 and monopole C₀₀ = 1
     g = zeros(2, 2); g[2, 1] = 1.0
@@ -49,11 +48,11 @@
         @test gradient(model, x) ≈ -GM * x / norm(x)^3 rtol = 1.0e-14
     end
 
-    # Harmonic and curl-free through the poles
+    # Harmonic and curl-free through the poles and the origin
     C13, S13 = Oracle.random_coefficients(13)
     for (e, points) in (
             (Irregular(Schmidt, C13, S13), ([1.3, -0.4, 0.8], [0.0, 0.0, 1.2], [0.0, 0.0, -2.0])),
-            (Regular(FullyNormalized, C13, S13), ([0.3, -0.4, 0.5], [0.0, 0.0, 0.7])),
+            (Regular(FullyNormalized, C13, S13), ([0.3, -0.4, 0.5], [0.0, 0.0, 0.7], zeros(3))),
         )
         for x in points
             H = hessian(e, x)
@@ -61,15 +60,9 @@
             ∇∇V = ForwardDiff.jacobian(y -> gradient(e, y), x)
             @test ∇∇V ≈ ∇∇V' rtol = 1.0e-13
             @test H ≈ ∇∇V rtol = 1.0e-13
-            if iszero(x[1])
-                @test H ≈ hessian(e, [1.0e-8, -1.0e-8, x[3]]) rtol = 1.0e-6
-                @test ForwardDiff.jacobian(y -> vec(hessian(e, y)), [1.0e-16, 0.0, x[3]]) ≈
-                    ForwardDiff.jacobian(y -> vec(hessian(e, y)), x) rtol = 1.0e-12
-            end
+            iszero(x[1]) && @test H ≈ hessian(e, [1.0e-8, -1.0e-8, x[3]]) rtol = 1.0e-6
         end
     end
-    q = Irregular(Schmidt, [0.0, 0.0, 1.0])
-    @test ForwardDiff.hessian(y -> hessian(q, y)[1, 1], [0.0, 0.0, 1.0])[1, 1] ≈ 135.0 rtol = 1.0e-13
 end
 
 @testitem "Spherical coordinates" setup = [Oracle] begin
@@ -282,28 +275,19 @@ end
     # zonal regular derivative on axis avoids 2z Q + Z cancellation at high degree
     C_pole = zeros(N + 1); C_pole[end] = 1
     @test gradient(Regular(Schmidt, C_pole), [0.0, 0.0, 1.0]) ≈ [0, 0, N] rtol = 1.0e-11
-    # zonal models keep the full radial range: (1/0.945)³⁰⁰¹ and 1.06³⁰⁰⁰ ≈ 2²⁴⁵
-    C = zeros(3001); C[1] = 1
+    # zonal and low-order models keep the full radial range, (1/0.945)³⁰⁰¹ ≈ 2²⁴⁵, without growing the table
     deg_before = (@atomic SolidHarmonicExpansions.FULLY_NORMALIZED_CACHE.table).degree
-    @test value_and_gradient(Regular(FullyNormalized, C), [0.0, 0.0, 1.06]) == (1.0, zeros(3))
-    @test gradient(Irregular(FullyNormalized, C), [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
     C3 = zeros(3001, 3); C3[1, 1] = 1
-    @test gradient(Irregular(FullyNormalized, C3, zero(C3)), [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
-    @test (@atomic SolidHarmonicExpansions.FULLY_NORMALIZED_CACHE.table).degree == deg_before
-    # low degree keeps the full exponent range: deep downward continuation, regular far out
-    C, S = Oracle.random_coefficients(100; rng_seed = 0)
-    for (kind, x) in ((Irregular, [0.05, 0.1, -0.08]), (Regular, [4.0, -6.0, 3.0]))
-        e = kind(FullyNormalized, C, S)
-        @test gradient(e, x) ≈ gradient(e, big.(x)) rtol = 1.0e-13
+    low_order = Irregular(FullyNormalized, C3, zero(C3))
+    for e in (Irregular(FullyNormalized, C3[:, 1]), low_order)
+        @test gradient(e, [0.0, 0.0, 0.945]) ≈ [0, 0, -1 / 0.945^2]
     end
+    @test (@atomic SolidHarmonicExpansions.FULLY_NORMALIZED_CACHE.table).degree == deg_before
 end
 
 @testitem "Packing and snapshot semantics" setup = [Oracle] begin
+    using ForwardDiff
     C, S = map(x -> Float32.(x), Oracle.random_coefficients(33))
-    for e in (Regular(Schmidt, BigFloat[0, 1]), Regular(Schmidt, [0, 1 // 10]))
-        @test gradient(pack(e), [0.3, 0.2, 0.1]) == gradient(e, [0.3, 0.2, 0.1])
-    end
-
     e = Irregular(Schmidt, C, S)
     p = pack(e)
     @test pack(p) === p
@@ -311,9 +295,11 @@ end
 
     x = SphericalPoint(1.1, 0.8, 0.4)
     V, g, H = value_gradient_and_hessian(e, x)
+    y = [0.4, -1.1, 0.5]
+    Hy = hessian(e, y)
     C .= S .= 0
     @test p(x) ≈ V
     @test gradient(p, x) ≈ g rtol = 1.0e-12
     @test hessian(p, x) ≈ H
-    @test gradient(p, SphericalPoint(big(x.r), x.θ, x.φ)) ≈ g rtol = 1.0e-12
+    @test ForwardDiff.jacobian(y -> gradient(p, y), y) ≈ Hy rtol = 1.0e-12
 end

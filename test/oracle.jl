@@ -32,9 +32,9 @@
         return scale * V
     end
 
-    function random_coefficients(N; rng_seed = 1)
-        C = [cos(0.7n + 0.3m + rng_seed) / (n + 1) for n in 0:N, m in 0:N]
-        S = [sin(0.5n - 0.9m + rng_seed) / (n + 1) for n in 0:N, m in 0:N]
+    function random_coefficients(N)
+        C = [cos(0.7n + 0.3m + 1) / (n + 1) for n in 0:N, m in 0:N]
+        S = [sin(0.5n - 0.9m + 1) / (n + 1) for n in 0:N, m in 0:N]
         return C, S
     end
 end
