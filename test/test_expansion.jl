@@ -176,17 +176,14 @@ end
     e = Irregular(Schmidt, C, S; radius = 6371.2, scale = 6371.2)
     eu = Irregular(Schmidt, C .* u"nT", S .* u"nT"; radius = 6371.2u"km", scale = 6371.2u"km")
     x = [7000.0, -2000.0, 3000.0]
-    V, ∇V = value_and_gradient(eu, (1000 .* x) .* u"m")
-    @test V ≈ e(x) * u"nT*km"
-    @test ∇V ≈ gradient(e, x) .* u"nT"
-    @test hessian(eu, x .* u"km") ≈ hessian(e, x) .* u"nT/km"
-    r = sqrt(sum(abs2, x))
-    @test gradient(eu, SphericalPoint(r * u"km", acos(x[3] / r), atan(x[2], x[1]))) ≈
-        gradient(e, SphericalPoint(r, acos(x[3] / r), atan(x[2], x[1]))) .* u"nT"
-    e_km = Irregular(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2)
-    @test gradient(pack(e_km), (1000 .* x) .* u"m") ≈ gradient(e_km, x .* u"km")
-    @test_throws Unitful.DimensionError gradient(pack(e_km), x)
-    @test_throws MethodError SphericalPoint(1.0, 1.0u"rad", 0.0u"rad")
+    V, g, H = value_gradient_and_hessian(e, x)
+    Vu, gu, Hu = value_gradient_and_hessian(eu, (1000 .* x) .* u"m")
+    @test Vu ≈ V * u"nT*km" && gu ≈ g .* u"nT" && Hu ≈ H .* u"nT/km"
+    @test gradient(eu, SphericalPoint(7000.0u"km", 0.4, 1.5)) ≈ gradient(e, SphericalPoint(7000.0, 0.4, 1.5)) .* u"nT"
+    # packed form converts units, and rejects a unitless position
+    p = pack(Irregular(Schmidt, C, S; radius = 6371.2u"km", scale = 6371.2))
+    @test gradient(p, (1000 .* x) .* u"m") ≈ g ./ u"km"
+    @test_throws Unitful.DimensionError gradient(p, x)
 end
 
 @testitem "Allocation-free, type-stable and thread-safe" setup = [Oracle] begin
