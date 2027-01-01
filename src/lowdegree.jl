@@ -8,7 +8,7 @@ _cheb_neg_gamma(n, m) = -4 * (n - 1 - m) * (n - 1 + m) / ((2n - 3) * (2n - 1))
 # Mutable so calls pass a pointer rather than copying `snapshot`'s fields.
 mutable struct PackedExpansion{K <: SolidHarmonicKind, E <: DirectExpansion{K}} <: SolidHarmonicExpansion{K}
     const snapshot::E
-    const terms::Vector{NTuple{2, _Lanes{4}}}
+    const terms::Vector{Float64}
     const nγ::Vector{Float64}
     const table_order::Int
 end
@@ -79,30 +79,43 @@ end
 end
 
 @noinline function _cheb_terms(a, N, M_eval)
-    terms = Vector{NTuple{2, _Lanes{4}}}(undef, _term_count(N, M_eval))
-    nγ = zeros(length(terms))
+    nterms = _term_count(N, M_eval)
+    terms = Vector{Float64}(undef, 8nterms)
+    nγ = zeros(nterms)
     i = 1
     @inbounds for m in 0:M_eval
         for n in m:N
             n >= m + 2 && (nγ[i] = _cheb_neg_gamma(n, m))
             coeffs = (_coef(a, n, m), _grad_coeffs_cheb(a, n, m)...)
-            terms[i] = (_Lanes(map(real, coeffs)...), _Lanes(map(imag, coeffs)...))
+            k = 8i - 8
+            for j in 1:4
+                terms[k + j] = real(coeffs[j])
+                terms[k + 4 + j] = imag(coeffs[j])
+            end
             i += 1
         end
     end
     return terms, nγ
 end
 
+@inline function _get_term(terms::Vector{Float64}, i::Int)
+    k = 8i - 8
+    return @inbounds (
+        _Lanes(terms[k + 1], terms[k + 2], terms[k + 3], terms[k + 4]),
+        _Lanes(terms[k + 5], terms[k + 6], terms[k + 7], terms[k + 8]),
+    )
+end
+
 @inline _add_cheb_term(R, term, sums) = map((a, b) -> muladd(R, a, b), term, sums)
 
 @inline function _cheb_column(terms, nγ, i, len, z2, q)
-    sums = @inbounds terms[i]
+    sums = _get_term(terms, i)
     len == 1 && return sums
-    sums = @inbounds _add_cheb_term(z2, terms[i + 1], sums)
+    sums = _add_cheb_term(z2, _get_term(terms, i + 1), sums)
     prev, R = 1.0, z2
     @inbounds for d in 2:(len - 1)
         prev, R = R, muladd(z2, R, (nγ[i + d] * q) * prev)
-        sums = _add_cheb_term(R, terms[i + d], sums)
+        sums = _add_cheb_term(R, _get_term(terms, i + d), sums)
     end
     return sums
 end
