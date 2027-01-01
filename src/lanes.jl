@@ -1,11 +1,17 @@
 # W Float64 lanes in one SIMD register: width 2 for column pairs, width 4 for (V, ∇V).
+# Uses `llvmcall` because LLVM's SLP vectorizer scalarizes `VecElement` ops in `kernel.jl` loops.
 const _Vec{W} = NTuple{W, VecElement{Float64}}
 struct _Lanes{W}
     v::_Vec{W}
 end
 _Lanes(xs::Vararg{Real, W}) where {W} = _Lanes{W}(map(x -> VecElement(Float64(x)), xs))
-_Lanes{W}(a::Real) where {W} = _Lanes{W}(ntuple(_ -> VecElement(Float64(a)), W))
+_Lanes{W}(a::Real) where {W} = _Lanes{W}(ntuple(_ -> VecElement(Float64(a)), Val(W)))
 _lane(x::_Lanes, i) = x.v[i].value
+
+# Pure-Julia fallback for non-LLVM targets (overlaid in `SolidHarmonicExpansionsWasmTargetExt`).
+@inline _lanewise(f, x::_Lanes{W}, ys::_Lanes{W}...) where {W} =
+    _Lanes{W}(map((es...) -> VecElement(f(map(e -> e.value, es)...)), x.v, map(y -> y.v, ys)...))
+
 Base.:*(x::_Lanes{W}, y::Float64) where {W} = x * _Lanes{W}(y)
 Base.muladd(x::Float64, y::_Lanes{W}, z::_Lanes{W}) where {W} = muladd(_Lanes{W}(x), y, z)
 
