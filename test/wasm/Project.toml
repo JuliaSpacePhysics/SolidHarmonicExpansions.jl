@@ -1,0 +1,12 @@
+[deps]
+SolidHarmonicExpansions = "9213358b-0c38-4155-b0ee-dfb330cf6c07"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+WasmTarget = "9f3a1415-1112-405b-ae89-c61daf9872bd"
+
+[sources]
+SolidHarmonicExpansions = {path = "../.."}
+
+[compat]
+StaticArrays = "1"
+WasmTarget = "0.9"

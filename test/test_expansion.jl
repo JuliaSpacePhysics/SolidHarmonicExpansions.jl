@@ -345,3 +345,16 @@ end
     @test value_and_gradient(pack(e), surface) == value_and_gradient(e, surface)
     @test gradient(e, surface) ≈ gradient.(e, surface) rtol = 1.0e-13
 end
+
+@testitem "Lanes fallback" begin
+    using SolidHarmonicExpansions: _Lanes, _lanewise
+    for (a, b, c) in (
+            (_Lanes(1.5, -2.25), _Lanes(-0.5, 3.0), _Lanes(0.25, 1.75)),
+            (_Lanes(1.5, -2.25, 0.5, 4.0), _Lanes(-0.5, 3.0, 2.0, -1.5), _Lanes(0.25, 1.75, -0.5, 0.125)),
+        )
+        @test _lanewise(+, a, b) == a + b
+        @test _lanewise(*, a, b) == a * b
+        @test _lanewise(-, a) == -a
+        @test _lanewise(muladd, a, b, c) == muladd(a, b, c)
+    end
+end

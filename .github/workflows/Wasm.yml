@@ -1,0 +1,24 @@
+name: Wasm
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'ext/**', 'test/wasm/**', 'Project.toml', '.github/workflows/Wasm.yml']
+  pull_request:
+    paths: ['src/**', 'ext/**', 'test/wasm/**', 'Project.toml', '.github/workflows/Wasm.yml']
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      JULIA_CPU_TARGET: haswell
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.13'
+      - uses: julia-actions/cache@v3
+      - run: julia --project=test/wasm -e 'using Pkg; Pkg.instantiate(); include("test/wasm/runtests.jl")'
